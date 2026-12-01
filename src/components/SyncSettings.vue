@@ -24,7 +24,7 @@ const rows = conflict => (conflict.group ?? [conflict.remote]).filter(Boolean).m
 });
 function summary(item) {
   if (!item) return '已删除／不存在';
-  return [item.title || '未命名项目', `分类 ${item.type}`, item.tags?.length ? `标签 ${item.tags.join('、')}` : '',
+  return [item.title || '未命名项目', `分类 ${item.type}`, item.trashedAt ? '已移入已删除' : '', item.tags?.length ? `标签 ${item.tags.join('、')}` : '',
     'done' in item ? (item.done ? '已完成' : '未完成') : '', item.status ? `状态 ${item.status}` : '',
     item.currentSituation ? `当前情况 ${item.currentSituation}` : '', item.nextStep ? `下一步 ${item.nextStep}` : '',
     item.targetDate || item.dueDate || '', item.priority ? '优先' : '', item.urgent ? '急需处理' : '',

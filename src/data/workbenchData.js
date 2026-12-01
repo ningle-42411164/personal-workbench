@@ -63,6 +63,7 @@ export function validateWorkbenchData(data) {
         !isTimestamp(item.createdAt) || !isTimestamp(item.updatedAt)) {
       throw new Error(`${position}格式不正确，请检查类型、标题、标签、时间和完成状态。`);
     }
+    if (item.trashedAt !== undefined && !isTimestamp(item.trashedAt)) throw new Error(`${position}的删除时间不正确。`);
     validateReminder(item);
     if (item.type === 'todo' &&
         (typeof item.urgent !== 'boolean' || typeof item.done !== 'boolean' ||
@@ -264,7 +265,7 @@ export function comparePriorityThenNewest(a, b) {
 
 // 旧协议的双记录请求继续使用原关联规则，新录入使用同 ID 的 moveNote。
 export function canMoveNote(source, targetType) {
-  return source?.type === 'note' && !source.done && !source.convertedToId && CONVERSION_TYPES.includes(targetType);
+  return source?.type === 'note' && !source.trashedAt && !source.done && !source.convertedToId && CONVERSION_TYPES.includes(targetType);
 }
 export function moveNote(items, id, type, date, now = new Date().toISOString()) {
   const note = items.find(item => item.id === id);

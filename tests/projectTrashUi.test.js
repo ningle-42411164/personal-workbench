@@ -1,0 +1,180 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {build} from 'esbuild';
+import {parse,compileScript,compileTemplate} from '@vue/compiler-sfc';
+import {Window} from 'happy-dom';
+import {IDBFactory} from 'fake-indexeddb';
+import {createOfflineStore} from '../src/offline/store.js';
+import {createTodo,toggleTodo} from '../src/data/workbenchData.js';
+
+test('脱机页面的完整项目卡片、编辑保护、回收和撤销', async t => {
+  const window = new Window({url:'https://isolated.invalid/'});
+  for (const key of ['document','Document','ShadowRoot','Element','HTMLElement','SVGElement','Node','MutationObserver','ResizeObserver','localStorage','sessionStorage','Image']) globalThis[key] = window[key];
+  globalThis.window = window;
+  globalThis.requestAnimationFrame = fn => setTimeout(() => fn(performance.now()),16);
+  globalThis.cancelAnimationFrame = clearTimeout;
+  globalThis.indexedDB = new IDBFactory();
+  window.HTMLDialogElement.prototype.showModal = function(){this.open=true;};
+  window.HTMLDialogElement.prototype.close = function(){this.open=false;};
+  window.HTMLElement.prototype.showPopover = function(){};
+  window.HTMLElement.prototype.scrollIntoView = function(){};
+  window.confirm = () => true;
+  localStorage.setItem('personal-workbench.splash.enabled.v1','false');
+  localStorage.setItem('personal-workbench.tag-rules.v1',JSON.stringify([{keyword:'项目',tag:'自动'},{keyword:'项目',tag:'移除'}]));
+
+  const {createApp,shallowRef,nextTick} = await import('vue');
+  const store = createOfflineStore();
+  const snapshot = shallowRef(null);
+  let fail = false;
+  globalThis.isolatedSync = {
+    snapshot, status:shallowRef({phase:'local'}),
+    async initialize(){return snapshot.value=await store.read();},
+    async save(...args){if(fail)throw Error('隔离注入保存失败');return snapshot.value=await store.save(...args);},
+    async checkReminders(...args){return snapshot.value=await store.checkReminders(...args);}
+  };
+  const todo = createTodo('用于撤销的待办',false);
+  const done = toggleTodo(createTodo('已完成样本',false));
+  const initial = await store.read();
+  await store.save({schemaVersion:2,items:[todo,done,{...createTodo('提供规则可选标签',false),tags:['自动','移除']}]},initial.revision);
+  const output = path.resolve('.ui-fixture-'+crypto.randomUUID()+'.mjs');
+  t.after(async()=>{await store.close();await window.happyDOM.abort();fs.rmSync(output,{force:true});});
+  const aliases = new Map([
+    ['./cloud/useCloudWorkbench.js','src/offline/cloud.js'],
+    ['./sync/useSyncWorkbench.js','sync'],
+    ['virtual:pwa-register/vue','pwa']
+  ]);
+  await build({entryPoints:['src/App.vue'],outfile:output,bundle:true,platform:'node',format:'esm',external:['vue'],define:{'import.meta.env.MODE':'"offline"','import.meta.hot':'undefined'},plugins:[{name:'isolated-app',setup(b){
+    b.onResolve({filter:/.*/},({path:spec})=>{
+      const target=aliases.get(spec);
+      if(target)return target.startsWith('src/')?{path:path.resolve(target)}:{namespace:'fixture',path:target};
+    });
+    b.onLoad({filter:/.*/,namespace:'fixture'},({path:spec})=>({contents:spec==='sync'
+      ? 'export const useSyncWorkbench = () => globalThis.isolatedSync;'
+      : "export const useRegisterSW = () => ({needRefresh:false});"}));
+    b.onLoad({filter:/\.vue$/},({path:file})=>{
+      const {descriptor}=parse(fs.readFileSync(file,'utf8'));
+      const contents=descriptor.scriptSetup||descriptor.script
+        ? compileScript(descriptor,{id:file,inlineTemplate:true}).content
+        : compileTemplate({source:descriptor.template.content,filename:file,id:file}).code+'\nexport default {render};';
+      return {contents,resolveDir:path.dirname(file)};
+    });
+  }}]});
+  const App = (await import(pathToFileURL(output).href)).default;
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp(App);
+  app.mount(host);
+  t.after(()=>{app.unmount();host.remove();});
+
+  const button = (label,root=document) => {
+    const found = [...root.querySelectorAll('button')].find(el=>el.textContent.trim()===label||el.getAttribute('aria-label')===label);
+    assert.ok(found,label);
+    return found;
+  };
+  const set = (el,value) => {el.value=value;el.dispatchEvent(new window.Event('input',{bubbles:true}));};
+  const submit = form => form.dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+  const tick = async()=>{await nextTick();await new Promise(resolve=>setTimeout(resolve,10));await nextTick();};
+  const wait = async(fn)=>{for(let i=0;i<50;i++){await tick();if(fn())return;}assert.fail(document.body.textContent.slice(0,600));};
+  const quick = document.querySelector('.quick-form');
+  const quickTitle = quick.querySelector('#task-title');
+  const dialog = () => document.querySelector('dialog[aria-label="新增项目"]');
+  await wait(()=>!quickTitle.disabled);
+  set(quickTitle,'项目草稿');
+  await tick();
+  button('移除标签 移除').click();
+  button('标签',quick).click();
+  await tick();
+  set(quick.querySelector('[type=search]'),'手选');
+  await tick();
+  button('将「手选」加入本次草稿').click();
+  button('更多选项',quick).click();
+  await tick();
+  button('项目',quick).click();
+  await wait(()=>dialog()?.open);
+  const fields = [...dialog().querySelectorAll('label')].map(el=>el.firstChild.textContent);
+  assert.equal(dialog().querySelector('input').value,'项目草稿');
+  assert.deepEqual([...dialog().querySelectorAll('input[type=checkbox]:checked')].map(el=>el.value),['自动','手选']);
+  button('取消',dialog()).click();
+  await wait(()=>!dialog());
+  assert.equal(quickTitle.value,'项目草稿');
+  assert.equal((await store.read()).data.items.length,3);
+
+  submit(quick);
+  await wait(()=>dialog()?.open);
+  set(dialog().querySelector('textarea'),'保留的卡片输入');
+  fail=true;
+  submit(dialog().querySelector('form'));
+  await wait(()=>dialog().querySelector('[role=alert]'));
+  assert.equal(dialog().querySelector('textarea').value,'保留的卡片输入');
+  assert.equal(quickTitle.value,'项目草稿');
+  fail=false;
+  submit(dialog().querySelector('form'));submit(dialog().querySelector('form'));
+  await wait(()=>!dialog());
+  let items = (await store.read()).data.items;
+  assert.equal(items.filter(item=>item.type==='project').length,1);
+  assert.equal(items.find(item=>item.type==='project').currentSituation,'保留的卡片输入');
+  assert.equal(quickTitle.value,'');
+
+  set(quickTitle,'保留的另一个草稿');
+  button('添加项目').click();
+  await wait(()=>dialog()?.open);
+  const categoryFields = [...dialog().querySelectorAll('label')].map(el=>el.firstChild.textContent).filter(n=>!n.startsWith('#'));
+  assert.deepEqual(categoryFields,fields.filter(n=>!n.startsWith('#')));
+  assert.equal(dialog().querySelector('input').value,'');
+  set(dialog().querySelector('input'),'分类入口');
+  submit(dialog().querySelector('form'));
+  await wait(()=>!dialog());
+  assert.equal(quickTitle.value,'保留的另一个草稿');
+
+  const row = id => document.getElementById('item-'+id);
+  row(todo.id).querySelector('.todo-title').click();
+  await wait(()=>row(todo.id).querySelector('.todo-detail'));
+  row(todo.id).querySelector('.edit-button').click();
+  await wait(()=>row(todo.id).querySelector('.ordinary-name-editor input'));
+  set(row(todo.id).querySelector('.ordinary-name-editor input'),'折叠须保留草稿');
+  fail=true;
+  button('收起待办').click();
+  await tick();
+  assert.equal(row(todo.id).querySelector('.ordinary-name-editor input').value,'折叠须保留草稿');
+  fail=false;
+  button('收起待办').click();
+  await wait(()=>!row(todo.id));
+  button('展开待办').click();
+  await wait(()=>row(todo.id));
+  assert.equal(row(todo.id).querySelector('.todo-detail'),null);
+
+  row(todo.id).querySelector('.todo-title').click();
+  await wait(()=>row(todo.id).querySelector('.delete-button'));
+  row(todo.id).querySelector('.delete-button').click();
+  await wait(()=>!row(todo.id));
+  assert.ok((await store.read()).data.items.find(item=>item.id===todo.id).trashedAt);
+  assert.equal(document.querySelector('.trash-row'),null);
+  button('撤销').click();
+  await wait(()=>row(todo.id));
+  assert.equal((await store.read()).data.items.find(item=>item.id===todo.id).trashedAt,undefined);
+
+  button('展开已完成').click();
+  const doneRow = () => document.getElementById('completed-'+done.id);
+  await wait(()=>doneRow());
+  doneRow().querySelector('.todo-title').click();
+  await wait(()=>doneRow().querySelector('.todo-detail'));
+  button('收起已完成',document.querySelector('.completed-actions')).click();
+  await wait(()=>!doneRow());
+  button('展开已完成').click();
+  await wait(()=>doneRow());
+  assert.equal(doneRow().querySelector('.todo-detail'),null);
+  doneRow().querySelector('.todo-title').click();
+  await wait(()=>doneRow().querySelector('.delete-button'));
+  doneRow().querySelector('.delete-button').click();
+  await wait(()=>!doneRow());
+  button('展开已删除').click();
+  await wait(()=>document.querySelector('.trash-row'));
+  button('查看',document.querySelector('.trash-row')).click();
+  await wait(()=>document.querySelector('dialog[aria-label="已删除事项"]')?.open);
+  button('恢复',document.querySelector('dialog[aria-label="已删除事项"]')).click();
+  await wait(()=>doneRow());
+  assert.deepEqual((await store.read()).data.items.find(item=>item.id===done.id),done);
+});

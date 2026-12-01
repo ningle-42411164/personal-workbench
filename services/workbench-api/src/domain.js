@@ -29,7 +29,7 @@ const versioned = { requestId, id: z.string().uuid(), expectedVersion: z.number(
 export const convertSchema = z.object({ ...versioned, mode: z.literal('move').optional().describe('新操作必填 move；历史无此字段的请求只用于按原内容重试。'), targetType: z.enum(['todo', 'project', 'importantDate', 'waiting', 'shopping', 'creation']), targetDate: date.optional() }).strict();
 // 同步复用本机 v2 记录，保留离线操作时间和已有项目历史；不是导入任意 JSON 的入口。
 const timestamp = z.string().datetime();
-const snapshotBase = { rankTie: z.string().regex(/^[A-Za-z0-9]+$/).max(512).optional(), rank: z.number().finite().optional(), id: z.string().uuid(), title, tags, createdAt: timestamp, updatedAt: timestamp, priority: z.boolean().optional() };
+const snapshotBase = { trashedAt: timestamp.optional(), rankTie: z.string().regex(/^[A-Za-z0-9]+$/).max(512).optional(), rank: z.number().finite().optional(), id: z.string().uuid(), title, tags, createdAt: timestamp, updatedAt: timestamp, priority: z.boolean().optional() };
 const sortableSnapshot = { ...snapshotBase, pinned: z.boolean().optional() };
 export const reminderSchema = z.object({date:date.nullable(),state:z.enum(['scheduled','active','stopped']),enteredAt:timestamp.nullable(),triggerDate:date.nullable()}).strict();
 const completableSnapshot = { ...sortableSnapshot, reminder:reminderSchema.optional(), favorite: z.boolean().optional() };

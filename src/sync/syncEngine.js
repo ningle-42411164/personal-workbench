@@ -90,6 +90,7 @@ export function createSyncEngine({ store, api, beforeRun = () => store.read(), i
         if (!active()) return;
         failures++;
         // Worker 不可达或返回错误时，即使浏览器仍报告 online，也必须显示失败/待同步。
+        if (error.code === 'CLIENT_UPDATE_REQUIRED') { publish('failed', '云端同步需要更新工作台，本机内容和待同步修改已保留。'); return; }
         publish(['login', 'permission'].includes(error.kind) ? error.kind : 'failed', ['login', 'permission'].includes(error.kind) ? `${error.message} 待同步修改保留在本机。` : '同步失败；待同步修改保留在本机，将自动重试。');
       }
     })();

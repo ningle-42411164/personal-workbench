@@ -86,7 +86,7 @@ export class D1Store {
   }
   async list({ type, includeCompleted, limit, offset }) {
     // 网页与 MCP 共用正式列表；只排除有明确联调证据的 ID，不按标题删除或判断身份。
-    const clauses = ['owner_id = ?', personalOnly];
+    const clauses = ['owner_id = ?', personalOnly, "json_extract(item_json, '$.trashedAt') IS NULL"];
     const values = [this.ownerId, ...KNOWN_TEST_IDS];
     if (type) { clauses.push("json_extract(item_json, '$.type') = ?"); values.push(type); }
     if (!includeCompleted) clauses.push("COALESCE(json_extract(item_json, '$.done'), 0) = 0 AND COALESCE(json_extract(item_json, '$.status'), '') <> 'done'");
@@ -134,7 +134,7 @@ export class D1Store {
     // 核对同一所有者的实际最前位置；手动排序可能早于单纯的创建时间。
     const result = await this.db.prepare(`SELECT MIN(COALESCE(json_extract(item_json,'$.rank'),
       -(julianday(json_extract(item_json,'$.createdAt'))-2440587.5)*86400000)) AS first_rank
-      FROM workbench_items WHERE owner_id=? AND item_id<>? AND json_extract(item_json,'$.type')=?`)
+      FROM workbench_items WHERE owner_id=? AND item_id<>? AND json_extract(item_json,'$.type')=? AND json_extract(item_json,'$.trashedAt') IS NULL`)
       .bind(this.ownerId,item.id,item.type).first();
     return Math.min(-Date.now(),result?.first_rank == null ? Infinity : result.first_rank-1);
   }

@@ -1,7 +1,7 @@
 import { isCalendarDate, daysUntil } from './workbenchData.js';
 
 // 业务状态随事项同步；展示冷却完全独立，仅属于当前浏览器。
-export const activeReminder = item => item?.type === 'todo' && !item.done && item.reminder?.state === 'active';
+export const activeReminder = item => item?.type === 'todo' && !item.trashedAt && !item.done && item.reminder?.state === 'active';
 export const canEditReminder = item => !item.done && (item.type === 'waiting' || item.type === 'todo' && Boolean(item.reminder?.enteredAt));
 export function validateReminder(item) {
   const r = item.reminder;
@@ -30,13 +30,14 @@ export function setReminderDate(item, date, now = new Date().toISOString()) {
 // 首次转换只保留云端基准内容和明确的提醒参数；之后的改名/完成等继续按版本提交。
 export function initialReminderSnapshot(base, target) {
   if (base?.type !== 'waiting' || base.done || !target?.reminder?.enteredAt || !isCalendarDate(target.reminder.triggerDate)) throw new Error('不支持的提醒转换。');
-  return {...base, type:'todo', urgent:false, done:false, completedAt:null, updatedAt:target.reminder.enteredAt,
+  const {trashedAt, ...restored} = base;
+  return {...restored, type:'todo', urgent:false, done:false, completedAt:null, updatedAt:target.reminder.enteredAt,
     reminder:{date:target.reminder.triggerDate, triggerDate:target.reminder.triggerDate, enteredAt:target.reminder.enteredAt, state:'active'}};
 }
 export function applyDueReminders(items, now = new Date(), skipIds = []) {
   const skip = new Set(skipIds), moved = new Set();
   let next = items.map(item => {
-    if (skip.has(item.id) || item.done || item.type !== 'waiting' || item.reminder?.state !== 'scheduled' || daysUntil(item.reminder.date, now) > 1) return item;
+    if (skip.has(item.id) || item.trashedAt || item.done || item.type !== 'waiting' || item.reminder?.state !== 'scheduled' || daysUntil(item.reminder.date, now) > 1) return item;
     moved.add(item.id);
     return initialReminderSnapshot(item, {reminder:{enteredAt:now.toISOString(), triggerDate:item.reminder.date}});
   });

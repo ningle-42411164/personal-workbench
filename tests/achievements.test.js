@@ -59,8 +59,14 @@ test('60秒滚动完成：恰好边界、超时、不足、不同ID及恢复后�
   const before=structuredClone(archive);const result=complete(archive,todo('remote'),start,'sync');assert.deepEqual(result.archive,before);assert.deepEqual(result.effects.unlocked,[]);
 });
 test('删除10条：已完成与未完成均计、失败/取消无调用、重复和超时不计',()=>{
-  for(const end of [60000,60001]){let archive;for(let i=0;i<10;i++){let item=todo('d'+i);if(i%2)item=toggleTodo(item,start);archive=recordLocalAction(archive,[item],[],{source:'ui',kind:'delete',id:item.id},time(i===9?end:i)).archive;}assert.equal(Boolean(archive.unlocked.clean),end===60000);}
-  let archive;for(let i=0;i<12;i++)archive=recordLocalAction(archive,[todo('same')],[],{source:'ui',kind:'delete',id:'same'},time(i)).archive;assert.equal(archive.deletionWindow.length,1);
+  for(const end of [60000,60001]){let archive;for(let i=0;i<10;i++){let item=todo('d'+i);if(i%2)item=toggleTodo(item,start);archive=recordLocalAction(archive,[item],[{...item,trashedAt:time(i)}],{source:'ui',kind:'delete',id:item.id},time(i===9?end:i)).archive;}assert.equal(Boolean(archive.unlocked.clean),end===60000);}
+  let archive;
+  for(let i=0;i<12;i++){
+    const item=todo('same'), trashed={...item,trashedAt:time(i)};
+    archive=recordLocalAction(archive,[item],[trashed],{source:'ui',kind:'delete',id:'same'},time(i)).archive;
+    archive=recordLocalAction(archive,[trashed],[item],{source:'ui',kind:'restore',id:'same'},time(i)).archive;
+  }
+  assert.equal(archive.deletionWindow.length,1);
   assert.equal(recordLocalAction(undefined,[todo('cancel')],[todo('cancel')],{source:'ui',kind:'delete',id:'cancel'}).archive,undefined);
 });
 test('30天边界与旧创建时间；同操作可解锁多项、首次时间不变',()=>{

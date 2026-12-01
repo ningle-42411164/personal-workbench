@@ -24,7 +24,7 @@ export function compareRows(a,b) {
   return subgroup(a)-subgroup(b) || rankOf(a)-rankOf(b) || compareText(tieOf(a),tieOf(b)) || compareText(a.id,b.id);
 }
 export function frontRank(items, item, now = Date.now()) {
-  return items.filter(x => x.id !== item.id && x.type === item.type && subgroup(x) === subgroup(item)).reduce((v,x) => Math.min(v,rankOf(x)-1), -now);
+  return items.filter(x => !x.trashedAt && x.id !== item.id && x.type === item.type && subgroup(x) === subgroup(item)).reduce((v,x) => Math.min(v,rankOf(x)-1), -now);
 }
 export function moveRank(rows, from, to) {
   const current = rows[from];

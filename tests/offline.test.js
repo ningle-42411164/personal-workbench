@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {IDBFactory} from 'fake-indexeddb';
 import {createOfflineStore} from '../src/offline/store.js';import {createSyncStore} from '../src/sync/syncStore.js';
-import {createSimpleItem,toggleTodo,validateWorkbenchData} from '../src/data/workbenchData.js';import {setReminderDate,activeReminder} from '../src/data/reminders.js';
+import {createSimpleItem,createImportantDate,createProject,createNote,createRoutine,createTodo,toggleTodo,validateWorkbenchData} from '../src/data/workbenchData.js';import {parseBackup,exportBackup} from '../src/data/achievements.js';import {setReminderDate,activeReminder,applyDueReminders,createReminderQueue} from '../src/data/reminders.js';
 const data=items=>({schemaVersion:2,items});
 test('脱机事务与含云数据库隔离，保存和提醒不生成同步队列',async t=>{
  const indexedDB=new IDBFactory(),offline=createOfflineStore({indexedDB}),cloud=createSyncStore({indexedDB,storage:{getItem:()=>null}});t.after(async()=>{await offline.close();await cloud.close()});
@@ -11,4 +11,51 @@ test('脱机事务与含云数据库隔离，保存和提醒不生成同步队�
  await assert.rejects(offline.save(data([]),state.revision-1));assert.deepEqual((await offline.read()).data,state.data);
  assert.deepEqual(validateWorkbenchData(JSON.parse(JSON.stringify(state.data))),state.data);
  const peer=createOfflineStore({indexedDB});t.after(()=>peer.close());assert.deepEqual((await peer.read()).data,state.data);
+});
+
+test('八类回收记录、完成与历史数据在脱机重开和备份往返后可按原 ID 恢复',async t=>{
+  const indexedDB=new IDBFactory(), offline=createOfflineStore({indexedDB});
+  const now=new Date(2026,11,1,12).toISOString();
+  const source=[
+    {...toggleTodo(createTodo('已完成且收藏',false,now),now),favorite:true},
+    createProject('有历史的项目',{currentSituation:'当前情况',status:'done',dueDate:'2026-12-15'},now),
+    createNote('随笔',now),createRoutine('日常',now),
+    createImportantDate('重要日','2026-12-31',now),
+    ...['shopping','waiting','creation'].map(type=>createSimpleItem(type,type,now)),
+  ];
+  const trash = source.map(item=>({...item,trashedAt:now}));
+  const initial = await offline.read();
+  await offline.save(data(trash),initial.revision,{reminderNow:now});
+  await offline.close();
+  const peer=createOfflineStore({indexedDB});
+  t.after(()=>peer.close());
+  const reopened=await peer.read();
+  assert.deepEqual(reopened.data.items,trash);
+  assert.deepEqual(parseBackup(JSON.parse(JSON.stringify(exportBackup(reopened.data,reopened.achievements)))).data.items,trash);
+  assert.deepEqual(parseBackup(data(source)).data.items,source);
+  const restored = reopened.data.items.map(({trashedAt,...item})=>item);
+  const saved = await peer.save(data(restored),reopened.revision,{reminderNow:now});
+  assert.deepEqual(saved.data.items,source);
+  assert.deepEqual(saved.localEffects,{unlocked:[],project:null});
+});
+
+test('有效提醒回收期间不显示，恢复沿用一小时冷却；取消和完成不会重启',()=>{
+  const now = new Date(2026,11,1,12);
+  const waiting = setReminderDate(createSimpleItem('waiting','提醒'),'2026-12-02');
+  const [active] = applyDueReminders([waiting],now);
+  const cancelled = setReminderDate(active,null);
+  const completed = toggleTodo(active);
+  const shown = new Map();
+  let clock = now.getTime();
+  const queue = createReminderQueue({now:()=>clock,storage:{getItem:k=>shown.get(k),setItem:(k,v)=>shown.set(k,v)}});
+  assert.equal(queue.open([active]).id,active.id);
+  const trashed = {...active,trashedAt:now.toISOString()};
+  assert.equal(queue.reconcile([trashed]),null);
+  clock += 30*60*1000;
+  assert.equal(queue.open([active]),null);
+  clock += 30*60*1000;
+  assert.equal(queue.open([active]).id,active.id);
+  assert.equal(activeReminder(cancelled),false);
+  assert.equal(activeReminder(completed),false);
+  assert.deepEqual(applyDueReminders([cancelled,completed],now),[cancelled,completed]);
 });

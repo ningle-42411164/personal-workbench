@@ -25,6 +25,7 @@ import SortList from './components/SortList.vue';
 import SortToggle from './components/SortToggle.vue';
 import { togglePin, compareRows, frontRank, moveRank, returnTodo } from './data/itemOrder.js';
 import ProjectDialog from './components/ProjectDialog.vue';
+import TrashSection from './components/TrashSection.vue';
 import ProjectCreate from './components/ProjectCreate.vue';
 import OrdinaryItem from './components/OrdinaryItem.vue';
 import CloudConnection from './components/CloudConnection.vue';
@@ -35,7 +36,7 @@ import { isKnownTestRecord } from './sync/knownTestRecords.js';
 import { useCloudWorkbench, fallbackNotice, localFallback } from './cloud/useCloudWorkbench.js';
 import { normalizeUserTags, availableUserTags } from './data/userTags.js';
 import { readSplashEnabled, writeSplashEnabled } from './data/splashPreference.js';
-import { COMPLETABLE_TYPES, moveNote, createImportantDate, createNote, createRoutine, createSimpleItem, createTodo, emptyWorkbenchData, isCalendarDate, readWorkbenchData, removeItem, renameItem, toggleTodo, validateWorkbenchData } from './data/workbenchData.js';
+import { COMPLETABLE_TYPES, moveNote, createImportantDate, createNote, createRoutine, createSimpleItem, createTodo, emptyWorkbenchData, isCalendarDate, readWorkbenchData, renameItem, toggleTodo, validateWorkbenchData } from './data/workbenchData.js';
 
 // 只有原首页这一套工作视图；手机更新后按已授权的节点一规则自动纳入待办和项目。
 const cloud = useCloudWorkbench();
@@ -69,7 +70,11 @@ function toggleSplashPreference() {
 // 唯一的持久化数据入口：保存成功后替换 .value，Vue 会更新依赖它的列表，不需要手动改 DOM。
 const workbenchData = ref(emptyWorkbenchData());
 // 已知测试记录按固定 ID 从正式视图排除，完整本机原文仍保留，避免破坏旧备份或转换关联。
-const personalItems = computed(() => workbenchData.value.items.filter(item => !isKnownTestRecord(item.id)));
+const personalItems = computed(() => workbenchData.value.items.filter(item => !item.trashedAt && !isKnownTestRecord(item.id)));
+const trashItems = computed(() => workbenchData.value.items
+  .filter(item => item.trashedAt && !isKnownTestRecord(item.id))
+  .sort((a, b) => b.trashedAt.localeCompare(a.trashedAt) || a.id.localeCompare(b.id)));
+const trashError = ref('');
 // 编辑中的普通事项固定留在原分组；云端完成/删除不能卸载控件并丢掉尚未提交的输入。
 const editingOrdinary = ref({});
 const viewItems = computed(() => [
@@ -126,6 +131,7 @@ const categories = [
 // 草稿、选中的详情和折叠状态只服务当前页面，不写入备份；刷新回到默认浏览状态。
 const expandedCategories = ref({ note: false, waiting: false, creation: false, shopping: false });
 const addingCategory = ref(null);
+const projectSource = ref(null), projectSeed = ref(null);
 const categoryTitle = ref('');
 const selectedNoteId = ref(null);
 const conversionType = ref('todo');
@@ -182,7 +188,7 @@ async function locateSearch(id) {
   searchMessage.value = '';
   const item = personalItems.value.find(value => value.id === id);
   if (!item) { searchMessage.value = '该事项已不存在，请重新搜索。'; return; }
-  if (selectedProjectId.value || addingCategory.value === 'project' || importOpen.value || tagRulesOpen.value) {
+  if (selectedProjectId.value || projectSource.value || importOpen.value || tagRulesOpen.value) {
     searchMessage.value = '请先保存或取消当前弹窗中的编辑，再定位。'; return;
   }
   const protectedItem = editingOrdinary.value[id];
@@ -262,8 +268,7 @@ function revealCompleted(id) {
   showCompleted.value = true;
 }
 async function collapseCompleted() {
-  if (!await flushOrdinary()) return;
-  showCompleted.value = false;
+  if (!showCompleted.value || !await toggleCategory('completed')) return;
   await nextTick();
   document.getElementById('completed-heading')?.scrollIntoView({ block: 'start' });
 }
@@ -286,7 +291,7 @@ const sorting = ref(null), successMessages = ref(null), highlighted = ref(null);
 let highlightTimer, sortSession = null;
 // 每次进出/切换分类都换会话；刷新不会续接存档中的旧拖动进度。
 watch(sorting, type => { sortSession = type ? crypto.randomUUID() : null; }, {flush:'sync'});
-const notify = (text, target) => successMessages.value?.push(text, target);
+const notify = (text, target, options) => successMessages.value?.push(text, target, options);
 watch(fallbackNotice, () => notify('已转为本地模式'));
 const creationText = { note:'随笔+1', todo:'待办+1', project:'已创建新项目！' };
 function completedMessage(item, done) {
@@ -296,7 +301,7 @@ function completedMessage(item, done) {
 async function locateCompleted(target) {
   const exists = () => [...completedTodos.value, ...completedProjects.value].some(item => item.id === target.id && item.type === target.type);
   if (!exists() || !await flushOrdinary()) return;
-  if (addingCategory.value === 'project' && !projectCreate.value?.requestClose()) return;
+  if (projectSource.value && !projectCreate.value?.requestClose()) return;
   if (editingRoutineId.value) {
     await saveRoutine();
     if (editingRoutineId.value) return;
@@ -326,11 +331,29 @@ async function expandOrdinary(item){
   if(item.type==='note' && !item.done)openNoteDetails(item);
   else {const selected=item.type==='todo'||item.done?selectedTodoId:selectedDetailId; selected.value=selected.value===item.id?null:item.id;}
 }
-async function toggleCategory(type){
-  if(!await flushOrdinary())return;
-  if(type==='todo')showOpenTodos.value=!showOpenTodos.value;
-  else if(type==='completed') { if (!showCompleted.value) completedLimit.value = 10; showCompleted.value=!showCompleted.value; }
-  else expandedCategories.value[type]=!expandedCategories.value[type];
+async function toggleCategory(type) {
+  if (!await flushOrdinary()) return false;
+  const open = type === 'todo' ? showOpenTodos : type === 'completed' ? showCompleted : type === 'project' ? showProjects : null;
+  const closing = open ? open.value : expandedCategories.value[type];
+  if (closing) {
+    const belongs = (id) => {
+      const item = personalItems.value.find(value => value.id === id);
+      return item && (isCompletedItem(item) ? type === 'completed' : item.type === type);
+    };
+    if (belongs(selectedProjectId.value)) {
+      if (!await projectDialog.value?.saveBeforeLeave()) return false;
+      selectedProjectId.value = null;
+    }
+    for (const selection of [selectedTodoId, selectedNoteId, selectedDetailId]) {
+      if (belongs(selection.value)) selection.value = null;
+    }
+    if (sorting.value === type) sorting.value = null;
+  }
+  if (type === 'project') projectPreview.value = false;
+  if (type === 'completed' && !closing) completedLimit.value = 10;
+  if (open) open.value = !closing;
+  else expandedCategories.value[type] = !closing;
+  return true;
 }
 async function toggleSort(type) {
   if(!await flushOrdinary())return;
@@ -391,9 +414,38 @@ async function toggleProjectDetails(id) {
   selectedProjectId.value = selectedProjectId.value === id ? null : id;
 }
 
+function openProjectCreate(source) {
+  if (!canEditLocal.value || projectSource.value) return;
+  projectSeed.value = source === 'quick'
+    ? { title: title.value, tags: [...selectedQuickTags.value], priority: needProcessing.value }
+    : null;
+  projectSource.value = source;
+}
+
+function selectQuickType(type) {
+  quickType.value = type;
+  if (type === 'project') openProjectCreate('quick');
+  else onQuickTypeChange();
+}
+
+function clearQuickDraft() {
+  title.value = '';
+  quickTags.value = []; removedQuickTags.value = []; tagPickerOpen.value = false;
+  needProcessing.value = false;
+  urgent.value = false;
+  quickType.value = 'default';
+  quickTargetDate.value = '';
+  quickReminderDate.value = '';
+  showMoreOptions.value = false;
+}
+
 async function createFullProject(project) {
+  const source = projectSource.value;
   const saved = await saveTasks([...workbenchData.value.items, project]);
-  if (saved) notify(creationText.project);
+  if (saved) {
+    if (source === 'quick') clearQuickDraft();
+    notify(creationText.project);
+  }
   return saved;
 }
 
@@ -426,7 +478,8 @@ async function saveTasks(nextTasks, localAction) {//nextTasks是这个函数接�
 // 2.0 现在把各种类型的事项放在同一个 items 数组中。
 async function addTask() {
   // default 是路由模式而非事项类型；明确选择类型后，复选框只控制 priority，不把分类改成 todo。
-  if (quickType.value !== 'project' && !title.value.trim()) { message.value = '请先填写记录内容。'; return; }//非空字符串在 JS 里算 true,trim()删掉了title.value两端的空格之后，再！判断是否ture
+  if (quickType.value === 'project') { openProjectCreate('quick'); return; }
+  if (!title.value.trim()) { message.value = '请先填写记录内容。'; return; }//非空字符串在 JS 里算 true,trim()删掉了title.value两端的空格之后，再！判断是否ture
   if (quickType.value === 'importantDate' && !isCalendarDate(quickTargetDate.value)) {
     message.value = '请先选择有效的目标日期。'; return;
   }
@@ -445,14 +498,7 @@ async function addTask() {
   // 先生成新数组交给保存入口，只有返回 true 才清空草稿，失败时输入和标签保留。
   if (await saveTasks([...workbenchData.value.items, item])) {
     if (creationText[item.type]) notify(creationText[item.type]);
-    title.value = '';
-    quickTags.value = []; removedQuickTags.value = []; tagPickerOpen.value = false;
-    needProcessing.value = false;
-    urgent.value = false;
-    quickType.value = 'default';
-    quickTargetDate.value = '';
-    quickReminderDate.value = '';
-    showMoreOptions.value = false;
+    clearQuickDraft();
   }//把旧，新任务丢上浏览器保存后清空输入框
 }
 
@@ -512,7 +558,7 @@ async function saveNoteConversion() {
 async function toggleTask(id) {
   // map 保留非目标记录，只按稳定 ID 更新目标；完成时间由 toggleTodo 与 done 一起计算。
   const item = workbenchData.value.items.find(row => row.id === id);
-  if (!item || !COMPLETABLE_TYPES.includes(item.type)) return;
+  if (!item || item.trashedAt || !COMPLETABLE_TYPES.includes(item.type)) return;
   const next = toggleTodo(item);
   if (await saveTasks(workbenchData.value.items.map(row => row.id === id ? next : row), {source:'ui',kind:'complete',id})) completedMessage(next, next.done);
 }
@@ -520,7 +566,7 @@ async function toggleTask(id) {
 
 async function saveFavorite(expectedItem) {
   const current = workbenchData.value.items.find(item => item.id === expectedItem.id);
-  if (!current || !equal(current, expectedItem)) {
+  if (!current || current.trashedAt || !equal(current, expectedItem)) {
     message.value = '事项已发生变化，收藏未保存，请核对后重试。'; return false;
   }
   try {
@@ -537,7 +583,7 @@ async function saveOrdinaryItem(nextItem, editingBase) {
     message.value = '此事项在编辑期间发生变化，输入保留，请核对新内容。'; return false;
   }
   const previous = workbenchData.value.items.find(item => item.id === nextItem.id);
-  if (!previous) return false;
+  if (!previous || previous.trashedAt) return false;
   if (equal(previous, nextItem)) return true;
   const saved = await saveTasks(workbenchData.value.items.map(item => item.id === nextItem.id ? nextItem : item));
   if (saved) notify('修改已保存到本机');
@@ -547,7 +593,7 @@ async function saveOrdinaryItem(nextItem, editingBase) {
 // 项目详情只负责生成新记录；沿用页面的“先写入、后更新”保存顺序。
 async function saveProject(nextProject) {
   // find 确认原项目仍存在；详情组件提出新值，由父组件统一负责实际持久化。
-  const previous = workbenchData.value.items.find(item => item.id === nextProject.id && item.type === 'project');
+  const previous = workbenchData.value.items.find(item => item.id === nextProject.id && item.type === 'project' && !item.trashedAt);
   if (equal(previous,nextProject)) return true;
   if (previous) nextProject = {...nextProject,rank:frontRank(personalItems.value,nextProject)};
   if (!previous || !await saveTasks(workbenchData.value.items.map(item => item.id === nextProject.id ? nextProject : item), {source:'ui',kind:'complete',id:nextProject.id})) return false;
@@ -572,6 +618,10 @@ function closeRoutineForm() {
 }
 
 async function saveRoutine() {
+  if (editingRoutineId.value && !personalItems.value.some(item => item.id === editingRoutineId.value)) {
+    message.value = '此事项已移出日常持续，输入保留。';
+    return;
+  }
   if (!routineTitle.value.trim()) { message.value = '请先填写日常持续事项。'; return; }
   const nextItems = editingRoutineId.value
     ? workbenchData.value.items.map(item => {
@@ -593,19 +643,34 @@ async function deleteRoutine(id) {
 }
 
 async function deleteItem(id) {
-  const item = workbenchData.value.items.find(candidate => candidate.id === id);
-  if (!item || !storageReadable.value) return false;
+  const item = personalItems.value.find(candidate => candidate.id === id);
+  if (!item || !canEditLocal.value) return false;
   const typeLabel = { todo: '待办', note: '随笔', routine: '日常持续', importantDate: '重要日', project: '项目', waiting: '等待中', creation: '娱乐/创作', shopping: '购物' }[item.type];
-  // some 只检查有没有关联随笔，用来提前说明删除目标后“已录入”标记会解除。
-  const linkedNote = workbenchData.value.items.some(candidate => candidate.type === 'note' && candidate.convertedToId === id);
-  const linkNotice = linkedNote ? '\n关联随笔会恢复为“未录入”，不会被删除。' : '';
-  if (!window.confirm(`确定删除${typeLabel}“${item.title}”（创建于 ${new Date(item.createdAt).toLocaleString()}）吗？${linkNotice}\n此操作不能撤销。`)) return false;
-  if (!await saveTasks(removeItem(workbenchData.value.items, id), {source:'ui',kind:'delete',id})) return false;
-  notify(`已删除「${item.title}」`);
-  selectedTodoId.value = null;
-  selectedDetailId.value = null;
-  selectedProjectId.value = null;
-  selectedNoteId.value = null;
+  if (!window.confirm(`将${typeLabel}“${item.title}”移入已删除？之后可以恢复。`)) return false;
+  const trashedAt = new Date().toISOString();
+  const items = workbenchData.value.items.map(row => row.id === id ? { ...row, trashedAt } : row);
+  trashError.value = '';
+  if (!await saveTasks(items, {source:'ui',kind:'delete',id})) return false;
+  notify('已移入已删除', null, { duration: 8000, undo: () => restoreItem(id, trashedAt) });
+  for (const selection of [selectedTodoId, selectedDetailId, selectedProjectId, selectedNoteId]) {
+    if (selection.value === id) selection.value = null;
+  }
+  return true;
+}
+
+async function restoreItem(id, expectedTrashTime) {
+  const item = trashItems.value.find(row => row.id === id);
+  if (!item || expectedTrashTime && item.trashedAt !== expectedTrashTime) {
+    trashError.value = '记录已变化，请在「已删除」查看最新状态。';
+    return false;
+  }
+  const { trashedAt, ...restored } = item;
+  trashError.value = '';
+  if (!await saveTasks(workbenchData.value.items.map(row => row.id === id ? restored : row))) {
+    trashError.value = message.value || '恢复失败，原记录仍在「已删除」。';
+    return false;
+  }
+  notify(`已恢复「${item.title || '未命名项目'}」`);
   return true;
 }
 
@@ -723,7 +788,7 @@ async function confirmImport() {
       <QuickTagPicker v-if="tagPickerOpen" :available="availableProjectTags" :selected="selectedQuickTags" @select="selectQuickTag" />
       <div v-if="showMoreOptions" class="more-options">
         <div class="quick-type-options" role="group" aria-label="记录类型">
-          <button v-for="option in quickTypes" :key="option.type" type="button" :aria-pressed="quickType === option.type" @click="quickType = option.type; onQuickTypeChange()">{{ option.label }}</button>
+          <button v-for="option in quickTypes" :key="option.type" type="button" :aria-pressed="quickType === option.type" @click="selectQuickType(option.type)">{{ option.label }}</button>
           <button v-if="quickType !== 'default'" type="button" @click="quickType = 'default'; onQuickTypeChange()">清除选择</button>
         </div>
         <div v-if="quickType === 'waiting'" class="quick-reminder reminder-editor"><div class="reminder-field-head"><label for="quick-reminder-date">提醒</label><QuickHelp label="提醒说明">填写任务当天日期，提前一天转入待办并提醒。</QuickHelp></div><input id="quick-reminder-date" v-model="quickReminderDate" type="date" :disabled="!canEditLocal"></div>
@@ -766,11 +831,10 @@ async function confirmImport() {
     <template v-for="category in [categories[0], {type: 'project'}, ...categories.slice(1)]" :key="category.type">
     <section v-if="category.type === 'project'" class="panel project-section">
       <div class="category-heading">
-        <button type="button" class="category-expand" :aria-expanded="showProjects" :aria-label="`${showProjects ? '收起' : '展开'}项目`" @click="projectPreview = false; showProjects = !showProjects"><CategoryChevron :expanded="showProjects" /><span>项目</span><small v-if="!showProjects">{{ projects.length }}</small></button>
+        <button type="button" class="category-expand" :aria-expanded="showProjects" :aria-label="`${showProjects ? '收起' : '展开'}项目`" @click="toggleCategory('project')"><CategoryChevron :expanded="showProjects" /><span>项目</span><small v-if="!showProjects">{{ projects.length }}</small></button>
         <SortToggle :active="sorting === 'project'" @click="toggleSort('project')" />
-        <button type="button" class="mini-add" :disabled="!canEditLocal" :aria-label="addingCategory === 'project' ? '关闭项目添加' : '添加项目'" @click="openCategoryForm('project')">{{ addingCategory === 'project' ? '×' : '+' }}</button>
+        <button type="button" class="mini-add" :disabled="!canEditLocal" aria-label="添加项目" @click="openProjectCreate('category')">+</button>
       </div>
-      <ProjectCreate ref="projectCreate" v-if="addingCategory === 'project'" :can-edit="canEditLocal" :available-tags="availableProjectTags" :save-project="createFullProject" @close="addingCategory = null" />
       <p v-if="showProjects && !projects.length" class="empty">还没有项目</p>
       <SortList v-if="sorting === 'project'" :items="sortRows('project')" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
       <article v-else v-for="(item, index) in visibleProjects" :key="item.id" :id="'item-' + item.id" class="category-row" :class="{paused:item.status==='paused',located:highlighted === item.id}">
@@ -831,6 +895,9 @@ async function confirmImport() {
         </div>
       </div>
     </section>
+    <TrashSection :items="trashItems" :can-edit="canEditLocal" :error="trashError" @restore="restoreItem" />
+    <ProjectCreate ref="projectCreate" v-if="projectSource" :seed="projectSeed" :can-edit="canEditLocal"
+      :available-tags="availableProjectTags" :save-project="createFullProject" @close="projectSource = null" />
     <footer class="workbench-footer">
       <div class="footer-row">
         <div class="footer-label">备份<QuickHelp label="备份说明">导出包含当前完整事项。导入会替换本机记录，已有同步绑定时不可整份替换。清除网站数据会删除本机记录和未补传修改。</QuickHelp></div>

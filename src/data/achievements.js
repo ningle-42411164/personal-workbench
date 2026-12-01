@@ -37,7 +37,7 @@ export function recordLocalAction(archive, before, after, action, time = new Dat
   if (!old) return { archive, effects };
   const done = x => x?.type==='project' ? x.status==='done' : x?.done===true;
   const completed = action.kind==='complete' && next?.type===old.type && !done(old) && done(next) && (old.type==='project' || COMPLETABLE_TYPES.includes(old.type));
-  const deleted = action.kind==='delete' && old.type==='todo' && !next;
+  const deleted = action.kind==='delete' && old.type==='todo' && !old.trashedAt && Boolean(next?.trashedAt);
   const moved = action.kind==='move' && next?.type===old.type && action.category===old.type && action.session && (next.rank!==old.rank || next.rankTie!==old.rankTie) && next.pinned===old.pinned && next.urgent===old.urgent;
   if (!completed && !deleted && !moved) return { archive, effects };
   const state = clone(archive ? validateAchievements(archive) : emptyAchievements());

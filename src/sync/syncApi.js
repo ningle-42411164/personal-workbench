@@ -18,7 +18,9 @@ export function createSyncApi({ auth, fetcher = globalThis.fetch, issuer = CLOUD
     if (!token) throw fail('login', '本机已保存，登录云端后自动继续同步。');
     if (method !== 'GET' && !auth.getStatus().canWrite) throw fail('permission', '本机已保存；首次增加写权限后才能自动同步。');
     for (let attempt = 0; attempt < 2; attempt++) {
-      const response = await fetcher(new URL(path, issuer), { method, credentials: 'omit', cache: 'no-store',
+      const url = new URL(path, issuer);
+      if (url.pathname === '/api/changes' || url.pathname.startsWith('/api/sync/')) url.searchParams.set('trash', '1');
+      const response = await fetcher(url, { method, credentials: 'omit', cache: 'no-store',
         headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
         signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),

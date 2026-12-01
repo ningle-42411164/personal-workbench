@@ -6,7 +6,7 @@ export const isCompletedItem = item => item.type === 'project' ? item.status ===
 export function searchItems(items, query, completedOnly = false) {
   const keyword = query.trim().toLocaleLowerCase();
   if (!keyword) return [];
-  return items.filter(item => !isKnownTestRecord(item.id) && (!completedOnly || isCompletedItem(item))
+  return items.filter(item => !item.trashedAt && !isKnownTestRecord(item.id) && (!completedOnly || isCompletedItem(item))
     && [item.title, ...(item.tags ?? [])].some(value => String(value ?? '').toLocaleLowerCase().includes(keyword)));
 }
 export const itemStateLabel = item => isCompletedItem(item) ? '已完成' : item.type === 'project' && item.status === 'paused' ? '暂停中'

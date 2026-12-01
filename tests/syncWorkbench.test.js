@@ -4,13 +4,15 @@ import { IDBFactory } from 'fake-indexeddb';
 import { createSyncStore } from '../src/sync/syncStore.js';
 import { createSyncEngine } from '../src/sync/syncEngine.js';
 import { createSyncApi } from '../src/sync/syncApi.js';
-import { createTodo, createProject, createNote, createRoutine, renameItem, toggleTodo, updateProject, STORAGE_KEY } from '../src/data/workbenchData.js';
+import { convertNote, createTodo, createProject, createNote, createRoutine, renameItem, toggleTodo, updateProject, STORAGE_KEY } from '../src/data/workbenchData.js';
 import { WorkbenchService, READ_SCOPE, WRITE_SCOPE } from '../services/workbench-api/src/service.js';
 import { D1Store } from '../services/workbench-api/src/store.js';
 import { sqliteD1 } from '../services/workbench-api/test/sqlite-d1.js';
 import { handleApi } from '../services/workbench-api/src/http.js';
 import { createConnectionRecovery } from '../src/cloud/connectionRecovery.js';
 import { syncDisplayMode } from '../src/sync/syncDisplay.js';
+import { setReminderDate } from '../src/data/reminders.js';
+import { resolveConflict } from '../src/sync/resolveConflict.js';
 import { toggleFavorite } from '../src/data/completedItems.js';
 
 const at = '2026-10-26T08:00:00.000Z';
@@ -111,11 +113,11 @@ test('恢复调度器无 online 事件自动补传既有请求，暂停和退出
   assert.ok((await s.store.read()).dirty[todo.id]);
 });
 function memoryStorage(value = null) { let raw = value; return { getItem: () => raw, setItem: (_key, value) => { raw = value; } }; }
-function setup(t, items = []) {
+function setup(t, items = [], sharedService) {
   const indexedDB = new IDBFactory(), storage = memoryStorage(JSON.stringify(data(items)));
   const store = createSyncStore({ indexedDB, storage, ownerPhone: true });
-  const db = sqliteD1();
-  const service = new WorkbenchService(new D1Store(db, 'fictional-owner'), { id: 'fictional-owner', scopes: [READ_SCOPE, WRITE_SCOPE] });
+  const db = sharedService ? null : sqliteD1();
+  const service = sharedService ?? new WorkbenchService(new D1Store(db, 'fictional-owner'), { id: 'fictional-owner', scopes: [READ_SCOPE, WRITE_SCOPE] });
   const controls = { online: true, workerFailure: null, loseReply: false, corruptReply: false, denied: false, calls: [], statuses: [] };
   const api = createSyncApi({ issuer: 'https://sync.test', auth: { getAccessToken: async () => 'fake-local-test-access', getStatus: () => ({ canWrite: !controls.denied }) },
     async fetcher(url, init) {
@@ -130,7 +132,7 @@ function setup(t, items = []) {
     },
   });
   const engine = createSyncEngine({ store, api, isOnline: () => controls.online, onStatus: value => controls.statuses.push(value), schedule: () => 1, cancel: () => {} });
-  t.after(async () => { engine.stop(); await store.close(); db.close(); });
+  t.after(async () => { engine.stop(); await store.close(); db?.close(); });
   return { indexedDB, storage, store, service, api, engine, controls };
 }
 async function add(store, item) { const state = await store.read(); return store.save(data([...state.data.items, item]), state.revision); }
@@ -275,4 +277,105 @@ test('暂停/退出时迟到响应不清队列，断网期间不循环跳转；�
   await s.store.setEnabled(true); s.controls.denied = true; await s.engine.run();
   assert.equal(s.controls.statuses.at(-1).phase, 'permission'); assert.ok((await s.store.read()).dirty[todo.id]);
   s.controls.denied = false; await s.engine.run(); assert.deepEqual((await s.store.read()).dirty, {});
+});
+
+test('两端回收与恢复同 ID：断网、原请求重试、冲突和旧客户端保护', async t => {
+  const a = setup(t);
+  const b = setup(t, [], a.service);
+  await a.store.setEnabled(true);
+  await b.store.setEnabled(true);
+  const project = createProject('回收验证项目', {status:'done', currentSituation:'保留历史'}, at);
+  await add(a.store, project);
+  await a.engine.run();
+  await b.engine.run();
+  const initial = (await b.store.read()).data.items[0];
+  const stamp = '2026-12-01T07:10:00.000Z';
+  a.controls.online = false;
+  await change(a.store, project.id, item => ({...item, trashedAt:stamp}));
+  await a.engine.run();
+  assert.ok((await a.store.read()).outbox[project.id]);
+  await change(b.store, project.id, item => updateProject(item, {nextStep:'B 设备离线期间的修改'}));
+  await b.engine.run();
+  a.controls.online = true;
+  await a.engine.run();
+  let state = await a.store.read();
+  assert.equal(state.blocked[project.id].remote.item.nextStep,'B 设备离线期间的修改');
+  assert.equal(state.data.items[0].trashedAt, stamp);
+  await resolveConflict({store:a.store, api:a.api, id:project.id, choice:'local', revision:state.revision});
+  a.controls.loseReply = true;
+  await a.engine.run();
+  assert.equal((await a.service.list({includeCompleted:true})).items.length, 0);
+  await a.engine.run();
+  const sent = a.controls.calls.filter(call => call.method === 'PUT');
+  assert.equal(sent.at(-1).body,sent.at(-2).body);
+  await b.engine.run();
+  state = await b.store.read();
+  assert.deepEqual(state.data.items,[{...initial,trashedAt:stamp}]);
+
+  const version = state.bindings[project.id].version;
+  for (const [method,path,body] of [
+    ['PUT','/api/sync/items/'+project.id,{requestId:'legacy-delayed-edit',expectedVersion:version,item:initial}],
+    ['DELETE','/api/items/'+project.id,{requestId:'legacy-delayed-delete',expectedVersion:version}],
+    ['GET','/api/changes?since=0'],
+    ['GET','/api/sync/items/'+project.id],
+  ]) {
+    const res = await handleApi(new Request('https://sync.test'+path,{method,...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})}),a.service,'https://sync.test');
+    assert.ok([409,410].includes(res.status),path);
+  }
+  assert.equal((await a.api.get(project.id)).item.trashedAt, stamp);
+  await change(b.store, project.id, ({trashedAt,...item}) => item);
+  await b.engine.run();
+  await a.engine.run();
+  assert.deepEqual((await a.store.read()).data.items,[initial]);
+  assert.deepEqual((await a.service.getProject({id:project.id})).item,initial);
+  assert.equal((await a.service.list({includeCompleted:true})).items.length, 1);
+
+  const restored = await a.api.get(project.id);
+  await a.service.deleteItem({requestId:'mcp-normal-delete',id:project.id,expectedVersion:restored.version});
+  await assert.rejects(a.api.send({requestId:'must-not-recreate',expectedVersion:0,id:project.id,item:initial}),{code:'ITEM_DELETED'});
+});
+
+test('随笔与目标交错移入回收，恢复时提醒同 ID 转待办且关联完整',async t=>{
+  const a = setup(t);
+  const b = setup(t, [], a.service);
+  await a.store.setEnabled(true);
+  await b.store.setEnabled(true);
+  const note = createNote('关联随笔',at);
+  const converted = convertNote([note],note.id,'waiting',undefined,at);
+  const waiting = setReminderDate(converted[1],'2026-12-02',at);
+  let state = await a.store.read();
+  await a.store.save(data([converted[0],waiting]),state.revision);
+  await a.engine.run();
+  await b.engine.run();
+  const trashedAt = '2026-11-30T00:00:00.000Z';
+  await change(a.store,waiting.id,item=>({...item,trashedAt}));
+  await a.engine.run();
+  await b.engine.run();
+  assert.equal((await b.store.read()).data.items.find(item=>item.id===note.id).convertedToId,waiting.id);
+  await change(b.store,note.id,item=>({...item,trashedAt}));
+  await b.engine.run();
+  await a.engine.run();
+  const due = new Date(2026,11,1,12).toISOString();
+  state = await a.store.checkReminders(due);
+  assert.equal(state.data.items.find(item=>item.id===waiting.id).type,'waiting');
+  const restored = state.data.items.map(item=>{
+    if(item.id!==waiting.id)return item;
+    const {trashedAt,...active}=item;
+    return active;
+  });
+  await a.store.save(data(restored),state.revision,{reminderNow:due});
+  await a.engine.run();
+  await b.engine.run();
+  state = await b.store.read();
+  assert.deepEqual(state.blocked,{});
+  assert.equal(state.data.items.find(item=>item.id===waiting.id).reminder.state,'active');
+  const archivedNote=state.data.items.find(item=>item.id===note.id);
+  assert.equal(archivedNote.trashedAt,trashedAt);
+  assert.equal(archivedNote.convertedToType,'todo');
+  assert.equal(archivedNote.convertedAt,converted[0].convertedAt);
+  await change(b.store,note.id,({trashedAt,...item})=>item);
+  await b.engine.run();
+  await a.engine.run();
+  assert.equal((await a.store.read()).data.items.find(item=>item.id===note.id).convertedToId,waiting.id);
+  assert.equal((await a.service.list({includeCompleted:true})).items.length,2);
 });
