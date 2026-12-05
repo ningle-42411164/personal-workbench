@@ -319,6 +319,19 @@ export function removeItem(items, id, now = new Date().toISOString()) {
   });
 }
 
+export function updateImportantDate(current, original, rawTitle, targetDate, now = new Date().toISOString()) {
+  if (current?.type !== 'importantDate' || current.trashedAt || current.id !== original.id || current.createdAt !== original.createdAt) {
+    throw new Error('这条重要日已删除或不再可编辑，输入仍保留。');
+  }
+  if (current.title !== original.title || current.targetDate !== original.targetDate) {
+    throw new Error('重要日的名称或日期已变化，输入仍保留。请核对最新内容后再编辑。');
+  }
+  const title = rawTitle.trim();
+  if (!title || title.length > 150 || !isCalendarDate(targetDate)) throw new Error('请填写有效的名称和目标日期。');
+  if (title === current.title && targetDate === current.targetDate) return current;
+  return { ...current, title, targetDate, updatedAt: now };
+}
+
 export function renameItem(item, title, now = new Date().toISOString()) {
   return { ...item, title, updatedAt: now };
 }

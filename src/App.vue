@@ -16,6 +16,7 @@ import CategoryChevron from './components/CategoryChevron.vue';
 import ProjectCard from './components/ProjectCard.vue';
 import { isCompletedItem } from './data/searchItems.js';
 import LaunchSplash from './components/LaunchSplash.vue';
+import ImportantDateForm from './components/ImportantDateForm.vue';
 import ImportantDateDeck from './components/ImportantDateDeck.vue';
 import SuccessMessages from './components/SuccessMessages.vue';
 import PinnedMark from './components/PinnedMark.vue';
@@ -36,7 +37,7 @@ import { isKnownTestRecord } from './sync/knownTestRecords.js';
 import { useCloudWorkbench, fallbackNotice, localFallback } from './cloud/useCloudWorkbench.js';
 import { normalizeUserTags, availableUserTags } from './data/userTags.js';
 import { readSplashEnabled, writeSplashEnabled } from './data/splashPreference.js';
-import { COMPLETABLE_TYPES, moveNote, createImportantDate, createNote, createRoutine, createSimpleItem, createTodo, emptyWorkbenchData, isCalendarDate, readWorkbenchData, renameItem, toggleTodo, validateWorkbenchData } from './data/workbenchData.js';
+import { COMPLETABLE_TYPES, moveNote, createImportantDate, updateImportantDate, createNote, createRoutine, createSimpleItem, createTodo, emptyWorkbenchData, isCalendarDate, readWorkbenchData, renameItem, toggleTodo, validateWorkbenchData } from './data/workbenchData.js';
 
 // 只有原首页这一套工作视图；手机更新后按已授权的节点一规则自动纳入待办和项目。
 const cloud = useCloudWorkbench();
@@ -122,6 +123,8 @@ const editingRoutineId = ref(null);
 const importantTitle = ref('');
 const importantTargetDate = ref('');
 const showImportantForm = ref(false);
+const importantEdit = ref(null);
+const importantEditError = ref('');
 const categories = [
   { type: 'note', label: '随笔' },
   { type: 'waiting', label: '等待中' },
@@ -674,6 +677,34 @@ async function restoreItem(id, expectedTrashTime) {
   return true;
 }
 
+function openImportantEdit(item) {
+  if (!canEditLocal.value) return;
+  const { id, createdAt, title, targetDate } = item;
+  importantEdit.value = { original: { id, createdAt, title, targetDate }, title, targetDate };
+  importantEditError.value = '';
+}
+
+function closeImportantEdit() {
+  if (!localSaving.value) importantEdit.value = null;
+}
+
+async function saveImportantEdit() {
+  if (!canEditLocal.value || !importantEdit.value) return;
+  const { original, title, targetDate } = importantEdit.value;
+  importantEditError.value = '';
+  try {
+    const current = workbenchData.value.items.find(item => item.id === original.id);
+    const next = updateImportantDate(current, original, title, targetDate);
+    if (next !== current && !await saveTasks(workbenchData.value.items.map(item => item.id === original.id ? next : item))) {
+      importantEditError.value = message.value || '保存失败，草稿仍在。';
+      return;
+    }
+    closeImportantEdit();
+  } catch (error) {
+    importantEditError.value = error.message;
+  }
+}
+
 async function addImportantDate() {
   if (!importantTitle.value.trim() || !importantTargetDate.value) { message.value = '请填写重要日名称和目标日期。'; return; }
   if (await saveTasks([...workbenchData.value.items, createImportantDate(importantTitle.value.trim(), importantTargetDate.value)])) {
@@ -801,14 +832,14 @@ async function confirmImport() {
     <section class="panel date-section" aria-label="重要日卡片">
       <div class="category-heading"><strong>重要日</strong><small>{{importantDates.length}} 个</small><SortToggle :active="sorting === 'importantDate'" @click="toggleSort('importantDate')" /><button class="mini-add" aria-label="添加重要日" @click="showImportantForm ? closeImportantForm() : showImportantForm=true">{{showImportantForm ? '×' : '+'}}</button></div>
       <SortList v-if="sorting === 'importantDate'" :items="importantDates" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
-      <ImportantDateDeck ref="dateDeck" v-else :highlighted="highlighted" :items="importantDates" :today="today" :can-edit="canEditLocal" @delete="deleteItem" />
-      <form v-if="showImportantForm" class="date-form" @submit.prevent="addImportantDate">
-        <label for="important-title">名称</label>
-        <input id="important-title" v-model="importantTitle" maxlength="150" placeholder="例如：毕业纪念日" :disabled="!canEditLocal">
-        <label for="important-date">目标日期</label>
-        <input id="important-date" v-model="importantTargetDate" type="date" :disabled="!canEditLocal">
-        <div class="form-buttons"><button type="button" class="secondary" @click="closeImportantForm">取消</button><button :disabled="!canEditLocal">保存</button></div>
-      </form>
+      <ImportantDateDeck ref="dateDeck" v-else :highlighted="highlighted" :items="importantDates" :today="today"
+        :can-edit="canEditLocal" @delete="deleteItem" @edit="openImportantEdit" />
+      <ImportantDateForm v-if="showImportantForm" prefix="important" v-model:title="importantTitle"
+        v-model:target-date="importantTargetDate" :can-edit="canEditLocal" @save="addImportantDate" @cancel="closeImportantForm" />
+      <ProjectCard v-if="importantEdit" title="编辑重要日" :request-close="closeImportantEdit">
+        <ImportantDateForm prefix="important-edit" v-model:title="importantEdit.title" v-model:target-date="importantEdit.targetDate"
+          :can-edit="canEditLocal" :error="importantEditError" @save="saveImportantEdit" @cancel="closeImportantEdit" />
+      </ProjectCard>
     </section>
 
 

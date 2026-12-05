@@ -58,6 +58,6 @@ const time = stamp => new Date(stamp).toLocaleString();
 .trash-row { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; overflow-wrap:anywhere; }
 .trash-row .empty { margin:4px 0; }
 .trash-row .form-buttons { margin-left:auto; }
-.trash-section button { min-height:44px; }
+.trash-row button { min-height:44px; }
 .trash-section p { white-space:pre-wrap; }
 </style>

@@ -4,7 +4,7 @@ import { IDBFactory } from 'fake-indexeddb';
 import { createSyncStore } from '../src/sync/syncStore.js';
 import { createSyncEngine } from '../src/sync/syncEngine.js';
 import { createSyncApi } from '../src/sync/syncApi.js';
-import { convertNote, createTodo, createProject, createNote, createRoutine, renameItem, toggleTodo, updateProject, STORAGE_KEY } from '../src/data/workbenchData.js';
+import { convertNote, createTodo, createProject, createNote, createRoutine, renameItem, toggleTodo, updateImportantDate, updateProject, STORAGE_KEY } from '../src/data/workbenchData.js';
 import { WorkbenchService, READ_SCOPE, WRITE_SCOPE } from '../services/workbench-api/src/service.js';
 import { D1Store } from '../services/workbench-api/src/store.js';
 import { sqliteD1 } from '../services/workbench-api/test/sqlite-d1.js';
@@ -378,4 +378,29 @@ test('随笔与目标交错移入回收，恢复时提醒同 ID 转待办且关�
   await a.engine.run();
   assert.equal((await a.store.read()).data.items.find(item=>item.id===note.id).convertedToId,waiting.id);
   assert.equal((await a.service.list({includeCompleted:true})).items.length,2);
+});
+
+
+test('重要日编辑经既有同步传到另一端，保留同一 ID、排序和随笔关联', async t => {
+  const a = setup(t);
+  const b = setup(t, [], a.service);
+  await a.store.setEnabled(true);
+  await b.store.setEnabled(true);
+  const note = createNote('纪念活动', at);
+  const [origin, date] = convertNote([note], note.id, 'importantDate', '2050-01-05', at);
+  const state = await a.store.read();
+  await a.store.save(data([origin, {...date,tags:['生活'],pinned:true,rank:7}]), state.revision);
+  await a.engine.run();
+  await b.engine.run();
+  const before = (await b.store.read()).data.items.find(item => item.id === date.id);
+  const updatedAt = '2026-12-05T06:00:00.000Z';
+  await change(b.store,date.id,item=>updateImportantDate(item,before,'  新名称  ','2050-01-22',updatedAt));
+  await b.engine.run();
+  await a.engine.run();
+  const items = (await a.store.read()).data.items;
+  assert.equal(items.length, 2);
+  const expected = {...before,title:'新名称',targetDate:'2050-01-22',updatedAt};
+  assert.deepEqual(items.find(item=>item.id===date.id),expected);
+  assert.deepEqual((await a.service.getItem({id:date.id})).item,expected);
+  assert.equal(items.find(item=>item.id===origin.id).convertedToId,date.id);
 });

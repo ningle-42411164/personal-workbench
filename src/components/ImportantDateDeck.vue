@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import PinnedMark from './PinnedMark.vue';
 import { daysUntil } from '../data/workbenchData.js';
 const props = defineProps({ items: Array, today: Date, canEdit: Boolean, highlighted: String });
-defineEmits(['delete']);
+defineEmits(['delete', 'edit']);
 const selected = ref(null), detail = ref(null);
 const index = computed(() => Math.max(0, props.items.findIndex(item => item.id === selected.value)));
 const stacked = computed(() => props.items.length >= 3);
@@ -31,7 +31,10 @@ const remaining = item => daysUntil(item.targetDate, props.today);
       <small>{{ remaining(item) > 0 ? '还有' : remaining(item) < 0 ? '已过' : '今天' }}</small>
       <div class="days"><b>{{ Math.abs(remaining(item)) }}</b><span>天</span></div>
       <span v-if="item.priority" class="urgent-mark">优先处理</span><span v-for="tag in item.tags" :key="tag" class="project-user-tag">#{{ tag.replace(/^#+/, '') }}</span>
-      <button v-if="detail === item.id" type="button" class="text-button danger" :disabled="!canEdit" @click="$emit('delete',item.id)">删除</button>
+      <div v-if="detail === item.id" class="day-actions">
+        <button type="button" class="text-button" :disabled="!canEdit" @click="$emit('edit', item)">编辑</button>
+        <button type="button" class="text-button danger" :disabled="!canEdit" @click="$emit('delete', item.id)">删除</button>
+      </div>
       <template v-if="stacked"><button class="prev" aria-label="上一个重要日" @click="select(relative(-1))"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><button class="next" aria-label="下一个重要日" @click="select(relative(1))"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button></template>
     </article>
     <small v-if="stacked" class="page">{{ index + 1 }} / {{ items.length }}</small>
@@ -44,6 +47,8 @@ const remaining = item => daysUntil(item.targetDate, props.today);
 }
 .day-face,.peek { box-sizing:border-box; min-width:0; border:1px solid var(--date-border); color:var(--date-ink); overflow-wrap:anywhere; }
 .day-face { position:relative; min-height:164px; padding:16px; border-radius:14px; text-align:left; background:var(--date-fill); }
+.day-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.stack .day-actions { justify-content:center; }
 .day-name { display:block; max-width:100%; padding:0; color:inherit; background:transparent; font-size:1.0625rem; line-height:1.35; text-align:inherit; overflow-wrap:anywhere; }
 .day-face time,.day-face small { display:block; margin:0; color:var(--date-muted); font-size:.75rem; }
 .day-face time { margin-top:5px; }

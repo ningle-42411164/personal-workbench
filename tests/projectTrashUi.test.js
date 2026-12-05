@@ -8,9 +8,9 @@ import {parse,compileScript,compileTemplate} from '@vue/compiler-sfc';
 import {Window} from 'happy-dom';
 import {IDBFactory} from 'fake-indexeddb';
 import {createOfflineStore} from '../src/offline/store.js';
-import {createTodo,toggleTodo} from '../src/data/workbenchData.js';
+import {createImportantDate,createTodo,toggleTodo} from '../src/data/workbenchData.js';
 
-test('脱机页面的完整项目卡片、编辑保护、回收和撤销', async t => {
+test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', async t => {
   const window = new Window({url:'https://isolated.invalid/'});
   for (const key of ['document','Document','ShadowRoot','Element','HTMLElement','SVGElement','Node','MutationObserver','ResizeObserver','localStorage','sessionStorage','Image']) globalThis[key] = window[key];
   globalThis.window = window;
@@ -37,8 +37,9 @@ test('脱机页面的完整项目卡片、编辑保护、回收和撤销', async
   };
   const todo = createTodo('用于撤销的待办',false);
   const done = toggleTodo(createTodo('已完成样本',false));
+  const important = {...createImportantDate('原重要日','2050-01-05'), tags:['原标签'], pinned:true, rank:7};
   const initial = await store.read();
-  await store.save({schemaVersion:2,items:[todo,done,{...createTodo('提供规则可选标签',false),tags:['自动','移除']}]},initial.revision);
+  await store.save({schemaVersion:2,items:[todo,done,{...createTodo('提供规则可选标签',false),tags:['自动','移除']},important]},initial.revision);
   const output = path.resolve('.ui-fixture-'+crypto.randomUUID()+'.mjs');
   t.after(async()=>{await store.close();await window.happyDOM.abort();fs.rmSync(output,{force:true});});
   const aliases = new Map([
@@ -100,7 +101,7 @@ test('脱机页面的完整项目卡片、编辑保护、回收和撤销', async
   button('取消',dialog()).click();
   await wait(()=>!dialog());
   assert.equal(quickTitle.value,'项目草稿');
-  assert.equal((await store.read()).data.items.length,3);
+  assert.equal((await store.read()).data.items.length,4);
 
   submit(quick);
   await wait(()=>dialog()?.open);
@@ -177,4 +178,63 @@ test('脱机页面的完整项目卡片、编辑保护、回收和撤销', async
   button('恢复',document.querySelector('dialog[aria-label="已删除事项"]')).click();
   await wait(()=>doneRow());
   assert.deepEqual((await store.read()).data.items.find(item=>item.id===done.id),done);
+
+  const dateRow = () => row(important.id);
+  const dateDialog = () => document.querySelector('dialog[aria-label="编辑重要日"]');
+  dateRow().querySelector('.day-name').click();
+  await wait(()=>dateRow().querySelector('.day-actions'));
+  const editDate = async () => {
+    button('编辑',dateRow()).click();
+    await wait(()=>dateDialog()?.open);
+  };
+  await editDate();
+  const before = await store.read();
+  assert.equal(dateDialog().querySelector('#important-edit-title').value,important.title);
+  assert.equal(dateDialog().querySelector('#important-edit-date').value,important.targetDate);
+  set(dateDialog().querySelector('#important-edit-title'),'取消这次编辑');
+  button('取消',dateDialog()).click();
+  await wait(()=>!dateDialog());
+  assert.equal((await store.read()).revision,before.revision);
+  await editDate();
+  set(dateDialog().querySelector('#important-edit-title'),'  原重要日  ');
+  submit(dateDialog().querySelector('form'));
+  await wait(()=>!dateDialog());
+  assert.equal((await store.read()).revision,before.revision);
+
+  await editDate();
+  set(dateDialog().querySelector('#important-edit-title'),'  新名称  ');
+  set(dateDialog().querySelector('#important-edit-date'),'2050-01-12');
+  fail=true;
+  submit(dateDialog().querySelector('form'));
+  await wait(()=>dateDialog().querySelector('[role=alert]')?.textContent.includes('隔离注入保存失败'));
+  assert.equal(dateDialog().querySelector('#important-edit-title').value,'  新名称  ');
+  assert.equal(dateDialog().querySelector('#important-edit-date').value,'2050-01-12');
+  assert.deepEqual((await store.read()).data.items,before.data.items);
+  fail=false;
+  submit(dateDialog().querySelector('form'));
+  await wait(()=>!dateDialog());
+  const saved=await store.read();
+  const item=saved.data.items.find(item=>item.id===important.id);
+  assert.equal(saved.data.items.length,before.data.items.length);
+  assert.deepEqual(item,{...important,title:'新名称',targetDate:'2050-01-12',updatedAt:item.updatedAt});
+
+  await editDate();
+  set(dateDialog().querySelector('#important-edit-title'),'未合并草稿');
+  const remoteChange = async fields => {
+    const state=await store.read();
+    snapshot.value=await store.save({...state.data,items:state.data.items.map(item=>item.id===important.id?{...item,...fields}:item)},state.revision);
+    await tick();
+  };
+  await remoteChange({targetDate:'2050-01-15'});
+  submit(dateDialog().querySelector('form'));
+  await wait(()=>dateDialog().querySelector('[role=alert]')?.textContent.includes('名称或日期已变化'));
+  assert.equal(dateDialog().querySelector('#important-edit-title').value,'未合并草稿');
+  assert.equal((await store.read()).data.items.find(item=>item.id===important.id).targetDate,'2050-01-15');
+  await remoteChange({trashedAt:new Date().toISOString()});
+  submit(dateDialog().querySelector('form'));
+  await wait(()=>dateDialog().querySelector('[role=alert]')?.textContent.includes('已删除'));
+  assert.equal(dateDialog().querySelector('#important-edit-title').value,'未合并草稿');
+  assert.equal(dateRow(),null);
+  assert.ok((await store.read()).data.items.find(item=>item.id===important.id).trashedAt);
+
 });
