@@ -257,8 +257,20 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   assert.equal(front().id,'item-'+stackDates[0].id);
   assert.ok(button('重要日滑动提示',document.querySelector('.date-section')));
   const beforeBrowse = await store.read();
-  deck().dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+  const touchCard = front();
+  const touchTitle = touchCard.querySelector('.day-name span');
+  touchCard.setPointerCapture = () => {};
+  const dispatchTouch = (target,type,clientX) => target.dispatchEvent(new window.PointerEvent(type,{
+    bubbles:true,pointerType:'touch',pointerId:1,isPrimary:true,button:0,clientX,clientY:60
+  }));
+  dispatchTouch(touchTitle,'pointerdown',160);
+  dispatchTouch(touchTitle,'pointermove',130);
+  // 触屏先捕获标题，前卡接管时标题会发出冒泡的 lostpointercapture。
+  dispatchTouch(touchTitle,'lostpointercapture',130);
+  dispatchTouch(touchCard,'pointerup',90);
   await wait(()=>page()==='2 / 7');
+  deck().dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));
+  await wait(()=>page()==='1 / 7');
   button(stackDates[5].title,deck()).click();
   await wait(()=>page()==='6 / 7');
   assert.equal((await store.read()).revision,beforeBrowse.revision);

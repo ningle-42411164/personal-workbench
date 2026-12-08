@@ -1,16 +1,16 @@
 {
   "cloud": {
-    "version": "2.2.2",
-    "tag": "v2.2.2",
+    "version": "2.2.3",
+    "tag": "v2.2.3",
     "label": "含云版",
     "base": "/personal-workbench/",
-    "releaseTitle": "含云版 v2.2.2｜重要日横滑堆叠"
+    "releaseTitle": "含云版 v2.2.3｜修复重要日触屏横滑"
   },
   "offline": {
-    "version": "1.2.2",
-    "tag": "offline-v1.2.2",
+    "version": "1.2.3",
+    "tag": "offline-v1.2.3",
     "label": "脱机版",
     "base": "/personal-workbench-offline/",
-    "releaseTitle": "脱机版 v1.2.2｜重要日横滑堆叠"
+    "releaseTitle": "脱机版 v1.2.3｜修复重要日触屏横滑"
   }
 }

@@ -141,7 +141,7 @@ function guardClick(event) {
     <article v-for="item in visible" :key="stacked ? 'active' : item.id" :id="'item-' + item.id"
       :class="{ located: highlighted === item.id }" class="day-face"
       @pointerdown="pointerStart" @pointermove="pointerMove" @pointerup="pointerEnd"
-      @pointercancel="pointerCancel" @lostpointercapture="pointerCancel" @pointerleave="pointerLeave" @click.capture="guardClick">
+      @pointercancel="pointerCancel" @lostpointercapture.self="pointerCancel" @pointerleave="pointerLeave" @click.capture="guardClick">
       <div class="day-content" :class="{ expanded: detail === item.id }">
         <div class="day-summary">
           <button type="button" class="day-name" :aria-expanded="detail === item.id"
