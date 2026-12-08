@@ -1,7 +1,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, useId, watch, nextTick } from 'vue';
 
-const props = defineProps({ label:{type:String,default:'快速记录说明'}, below:Boolean });
+const props = defineProps({ label:{type:String,default:'快速记录说明'}, below:Boolean, beside:Boolean });
 const contentId = useId();
 const root = ref(null);
 const open = ref(false);
@@ -17,7 +17,15 @@ async function positionTip() {
   const boundary = dialog?.getBoundingClientRect();
   const left = Math.max(8, boundary?.left ?? 8), right = Math.min(innerWidth - 8, boundary?.right ?? innerWidth - 8);
   const top = Math.max(8, boundary?.top ?? 8);
-  const below = props.below || box.top - bubble.height - 8 < top;
+  if (props.beside) {
+    const next = root.value.parentElement?.nextElementSibling?.getBoundingClientRect();
+    const rightEdge = Math.min(right, (next?.left ?? right) - 6);
+    if (box.right + 6 + bubble.width <= rightEdge) {
+      placement.value = { left: 'calc(100% + 6px)', top: '50%', bottom: 'auto', transform: 'translateY(-50%)' };
+      return;
+    }
+  }
+  const below = props.below || props.beside || box.top - bubble.height - 8 < top;
   placement.value = { left: Math.max(left - box.left, Math.min(-56, right - box.left - bubble.width)) + 'px',
     top: below ? 'calc(100% + 6px)' : 'auto', bottom: below ? 'auto' : 'calc(100% + 6px)' };
 }

@@ -237,4 +237,81 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   assert.equal(dateRow(),null);
   assert.ok((await store.read()).data.items.find(item=>item.id===important.id).trashedAt);
 
+  button('取消',dateDialog()).click();
+  await wait(()=>!dateDialog());
+  const stackDates = Array.from({length:12},(_,index)=>({
+    ...createImportantDate(`堆叠重要日 ${index+1} 号`,'2050-02-01'), rank:index
+  }));
+  const deck = () => document.querySelector('.date-section .day-deck');
+  const page = () => deck().querySelector('.page')?.textContent.trim();
+  const front = () => deck().querySelector('.day-face');
+  async function seedStack(count) {
+    const state = await store.read();
+    const items = state.data.items.filter(item=>!stackDates.some(date=>date.id===item.id));
+    snapshot.value = await store.save({...state.data,items:[...items,...stackDates.slice(0,count)]},state.revision);
+    await tick();
+  }
+  await seedStack(7);
+  assert.equal(deck().querySelectorAll('.peek-select').length,6);
+  assert.equal(page(),'1 / 7');
+  assert.equal(front().id,'item-'+stackDates[0].id);
+  assert.ok(button('重要日滑动提示',document.querySelector('.date-section')));
+  const beforeBrowse = await store.read();
+  deck().dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true,cancelable:true}));
+  await wait(()=>page()==='2 / 7');
+  button(stackDates[5].title,deck()).click();
+  await wait(()=>page()==='6 / 7');
+  assert.equal((await store.read()).revision,beforeBrowse.revision);
+
+  await seedStack(12);
+  const overflowRevision = (await store.read()).revision;
+  const allDialog = () => document.querySelector('dialog[aria-label="全部重要日 · 12 个"]');
+  const allButton = button('全部 12 个',deck());
+  allButton.focus();
+  allButton.click();
+  await wait(()=>allDialog()?.open);
+  assert.equal(allDialog().querySelectorAll('.date-choice').length,12);
+  allDialog().querySelector('.date-choice:last-child').click();
+  await wait(()=>page()==='12 / 12' && !allDialog());
+  assert.equal(document.activeElement,allButton);
+  assert.equal((await store.read()).revision,overflowRevision);
+
+  const search = document.querySelector('.global-search input');
+  set(search,stackDates[0].title);
+  const firstResult = () => document.querySelector(`[data-result-id="${stackDates[0].id}"]`);
+  await wait(()=>firstResult());
+  firstResult().click();
+  await wait(()=>page()==='1 / 12' && front().classList.contains('located'));
+  assert.equal((await store.read()).revision,overflowRevision);
+  button('上一个重要日',deck()).click();
+  await wait(()=>page()==='12 / 12');
+
+  front().querySelector('.day-name').click();
+  await wait(()=>front().querySelector('.day-actions'));
+  button('编辑',front()).click();
+  await wait(()=>dateDialog()?.open);
+  assert.equal(dateDialog().querySelector('#important-edit-title').value,stackDates[11].title);
+  set(dateDialog().querySelector('#important-edit-title'),'堆叠内编辑后的名称');
+  submit(dateDialog().querySelector('form'));
+  await wait(()=>!dateDialog() && front().querySelector('.day-name').textContent==='堆叠内编辑后的名称');
+  const beforeDelete = (await store.read()).revision;
+  window.confirm = () => false;
+  button('删除',front()).click();
+  assert.equal((await store.read()).revision,beforeDelete);
+  const previousUndo = new Set(document.querySelectorAll('.undo-action'));
+  window.confirm = () => true;
+  button('删除',front()).click();
+  await wait(()=>page()==='1 / 11');
+  assert.ok((await store.read()).data.items.find(item=>item.id===stackDates[11].id).trashedAt);
+  const activeUndo = [...document.querySelectorAll('.undo-action')].find(action=>!previousUndo.has(action));
+  assert.ok(activeUndo);
+  activeUndo.click();
+  await wait(()=>page()?.endsWith('/ 12'));
+  assert.equal((await store.read()).data.items.find(item=>item.id===stackDates[11].id).trashedAt,undefined);
+
+  await seedStack(2);
+  assert.equal(deck().querySelectorAll('.day-face').length,2);
+  assert.equal(page(),undefined);
+  await seedStack(0);
+  assert.match(document.querySelector('.date-section .empty').textContent,/还没有重要日/);
 });

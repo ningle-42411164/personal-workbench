@@ -830,7 +830,12 @@ async function confirmImport() {
     <p v-if="message" role="alert" class="error">{{ message }}</p>
 
     <section class="panel date-section" aria-label="重要日卡片">
-      <div class="category-heading"><strong>重要日</strong><small>{{importantDates.length}} 个</small><SortToggle :active="sorting === 'importantDate'" @click="toggleSort('importantDate')" /><button class="mini-add" aria-label="添加重要日" @click="showImportantForm ? closeImportantForm() : showImportantForm=true">{{showImportantForm ? '×' : '+'}}</button></div>
+      <div class="category-heading">
+        <span class="date-heading-label"><strong>重要日</strong><QuickHelp v-if="importantDates.length >= 3 && sorting !== 'importantDate'" label="重要日滑动提示" beside>左滑下一张 · 右滑上一张</QuickHelp></span>
+        <small>{{importantDates.length}} 个</small>
+        <SortToggle :active="sorting === 'importantDate'" @click="toggleSort('importantDate')" />
+        <button class="mini-add" aria-label="添加重要日" @click="showImportantForm ? closeImportantForm() : showImportantForm=true">{{showImportantForm ? '×' : '+'}}</button>
+      </div>
       <SortList v-if="sorting === 'importantDate'" :items="importantDates" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
       <ImportantDateDeck ref="dateDeck" v-else :highlighted="highlighted" :items="importantDates" :today="today"
         :can-edit="canEditLocal" @delete="deleteItem" @edit="openImportantEdit" />
@@ -975,3 +980,7 @@ async function confirmImport() {
     <ProjectDialog v-if="selectedProject" ref="projectDialog" :key="selectedProject.id" :project="selectedProject" :can-edit="canEditLocal" :available-tags="availableProjectTags" :save-project="saveProject" :save-favorite="saveFavorite" :delete-project="deleteItem" @close="selectedProjectId = null" />
   </main>
 </template>
+
+<style scoped>
+.date-heading-label { display:inline-flex; align-items:center; gap:6px; }
+</style>

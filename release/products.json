@@ -1,16 +1,16 @@
 {
   "cloud": {
-    "version": "2.2.1",
-    "tag": "v2.2.1",
+    "version": "2.2.2",
+    "tag": "v2.2.2",
     "label": "含云版",
     "base": "/personal-workbench/",
-    "releaseTitle": "含云版 v2.2.1｜已删除标题与重要日编辑"
+    "releaseTitle": "含云版 v2.2.2｜重要日横滑堆叠"
   },
   "offline": {
-    "version": "1.2.1",
-    "tag": "offline-v1.2.1",
+    "version": "1.2.2",
+    "tag": "offline-v1.2.2",
     "label": "脱机版",
     "base": "/personal-workbench-offline/",
-    "releaseTitle": "脱机版 v1.2.1｜已删除标题与重要日编辑"
+    "releaseTitle": "脱机版 v1.2.2｜重要日横滑堆叠"
   }
 }
