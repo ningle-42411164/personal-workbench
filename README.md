@@ -6,8 +6,8 @@
 
 | 产品 | 版本 | 入口 | 云功能 |
 |---|---|---|---|
-| 含云版 | 2.2.3 | https://ningle-42411164.github.io/personal-workbench/ | 既有所有者授权、同步及 MCP |
-| 独立脱机版 | 1.2.3 | https://ningle-42411164.github.io/personal-workbench-offline/ | 不含云授权、令牌恢复或业务云请求 |
+| 含云版 | 2.2.4 | https://ningle-42411164.github.io/personal-workbench/ | 既有所有者授权、同步及 MCP |
+| 独立脱机版 | 1.2.4 | https://ningle-42411164.github.io/personal-workbench-offline/ | 不含云授权、令牌恢复或业务云请求 |
 
 正式发布状态与对应提交以各产品 Release 为准。两版共享主要业务源码；脱机站点仓库只接收静态发行物。
 
@@ -21,12 +21,12 @@
 
 [查看中文更新日志与历史版本](docs/version-history.md)：按版本查看新增功能、修复内容和对应提交，包含旧日期编号与早期演进记录。
 
-- [含云版 v2.2.3 Release](https://github.com/ningle-42411164/personal-workbench/releases/tag/v2.2.3)
-  - [专用源码](https://github.com/ningle-42411164/personal-workbench/releases/download/v2.2.3/personal-workbench-v2.2.3-source.zip)
-  - [静态网页包](https://github.com/ningle-42411164/personal-workbench/releases/download/v2.2.3/personal-workbench-v2.2.3-web.zip)
-- [脱机版 v1.2.3 Release](https://github.com/ningle-42411164/personal-workbench/releases/tag/offline-v1.2.3)
-  - [专用源码](https://github.com/ningle-42411164/personal-workbench/releases/download/offline-v1.2.3/personal-workbench-offline-v1.2.3-source.zip)
-  - [静态网页包](https://github.com/ningle-42411164/personal-workbench/releases/download/offline-v1.2.3/personal-workbench-offline-v1.2.3-web.zip)
+- [含云版 v2.2.4 Release](https://github.com/ningle-42411164/personal-workbench/releases/tag/v2.2.4)
+  - [专用源码](https://github.com/ningle-42411164/personal-workbench/releases/download/v2.2.4/personal-workbench-v2.2.4-source.zip)
+  - [静态网页包](https://github.com/ningle-42411164/personal-workbench/releases/download/v2.2.4/personal-workbench-v2.2.4-web.zip)
+- [脱机版 v1.2.4 Release](https://github.com/ningle-42411164/personal-workbench/releases/tag/offline-v1.2.4)
+  - [专用源码](https://github.com/ningle-42411164/personal-workbench/releases/download/offline-v1.2.4/personal-workbench-offline-v1.2.4-source.zip)
+  - [静态网页包](https://github.com/ningle-42411164/personal-workbench/releases/download/offline-v1.2.4/personal-workbench-offline-v1.2.4-web.zip)
 
 不要把单一 Latest 当作两产品共同最新版。GitHub 自动生成的 Source code 是通用仓库归档；脱机专用源码附件默认构建脱机版。
 

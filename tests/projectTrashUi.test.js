@@ -22,6 +22,12 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   window.HTMLElement.prototype.showPopover = function(){};
   window.HTMLElement.prototype.scrollIntoView = function(){};
   window.confirm = () => true;
+  const matchMedia = window.matchMedia.bind(window);
+  window.matchMedia = query => {
+    const media = matchMedia(query);
+    if (query === '(prefers-reduced-motion: reduce)') Object.defineProperty(media,'matches',{value:true});
+    return media;
+  };
   localStorage.setItem('personal-workbench.splash.enabled.v1','false');
   localStorage.setItem('personal-workbench.tag-rules.v1',JSON.stringify([{keyword:'项目',tag:'自动'},{keyword:'项目',tag:'移除'}]));
 
@@ -245,6 +251,7 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   const deck = () => document.querySelector('.date-section .day-deck');
   const page = () => deck().querySelector('.page')?.textContent.trim();
   const front = () => deck().querySelector('.day-face');
+  const order = () => [...deck().querySelectorAll('.date-tile')].map(tile=>tile.id);
   async function seedStack(count) {
     const state = await store.read();
     const items = state.data.items.filter(item=>!stackDates.some(date=>date.id===item.id));
@@ -258,6 +265,7 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   assert.ok(button('重要日滑动提示',document.querySelector('.date-section')));
   const beforeBrowse = await store.read();
   const touchCard = front();
+  const initialOrder = order();
   const touchTitle = touchCard.querySelector('.day-name span');
   touchCard.setPointerCapture = () => {};
   const dispatchTouch = (target,type,clientX) => target.dispatchEvent(new window.PointerEvent(type,{
@@ -269,8 +277,24 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   dispatchTouch(touchTitle,'lostpointercapture',130);
   dispatchTouch(touchCard,'pointerup',90);
   await wait(()=>page()==='2 / 7');
+  const rotated = [initialOrder.at(-1),...initialOrder.slice(0,-1)];
+  assert.deepEqual(order(),rotated);
+  assert.equal(deck().querySelector('.date-tile'),touchCard);
   deck().dispatchEvent(new window.KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));
   await wait(()=>page()==='1 / 7');
+  const rightTitle = front().querySelector('.day-name span');
+  dispatchTouch(rightTitle,'pointerdown',90);
+  dispatchTouch(rightTitle,'pointermove',125);
+  dispatchTouch(rightTitle,'lostpointercapture',125);
+  dispatchTouch(touchCard,'pointerup',160);
+  await wait(()=>page()==='2 / 7');
+  assert.deepEqual(order(),rotated);
+  dispatchTouch(front().querySelector('.day-name span'),'pointerdown',160);
+  front().setPointerCapture = () => {};
+  dispatchTouch(front(),'pointermove',135);
+  dispatchTouch(front(),'pointercancel',135);
+  dispatchTouch(front(),'pointerup',100);
+  assert.equal(page(),'2 / 7');
   button(stackDates[5].title,deck()).click();
   await wait(()=>page()==='6 / 7');
   assert.equal((await store.read()).revision,beforeBrowse.revision);
@@ -324,6 +348,9 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   await seedStack(2);
   assert.equal(deck().querySelectorAll('.day-face').length,2);
   assert.equal(page(),undefined);
+  await seedStack(3);
+  assert.equal(deck().querySelectorAll('.peek-select').length,2);
+  assert.equal(deck().querySelectorAll('.day-face').length,1);
   await seedStack(0);
   assert.match(document.querySelector('.date-section .empty').textContent,/还没有重要日/);
 });

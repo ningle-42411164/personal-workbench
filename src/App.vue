@@ -831,7 +831,7 @@ async function confirmImport() {
 
     <section class="panel date-section" aria-label="重要日卡片">
       <div class="category-heading">
-        <span class="date-heading-label"><strong>重要日</strong><QuickHelp v-if="importantDates.length >= 3 && sorting !== 'importantDate'" label="重要日滑动提示" beside>左滑下一张 · 右滑上一张</QuickHelp></span>
+        <span class="date-heading-label"><strong>重要日</strong><QuickHelp v-if="importantDates.length >= 3 && sorting !== 'importantDate'" label="重要日滑动提示" beside>向左或右滑，均将前卡移到堆叠最上方。</QuickHelp></span>
         <small>{{importantDates.length}} 个</small>
         <SortToggle :active="sorting === 'importantDate'" @click="toggleSort('importantDate')" />
         <button class="mini-add" aria-label="添加重要日" @click="showImportantForm ? closeImportantForm() : showImportantForm=true">{{showImportantForm ? '×' : '+'}}</button>

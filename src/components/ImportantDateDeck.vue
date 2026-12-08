@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import PinnedMark from './PinnedMark.vue';
 import ProjectCard from './ProjectCard.vue';
 import { daysUntil } from '../data/workbenchData.js';
@@ -7,110 +7,219 @@ import { daysUntil } from '../data/workbenchData.js';
 const props = defineProps({ items: Array, today: Date, canEdit: Boolean, highlighted: String });
 const emit = defineEmits(['delete', 'edit']);
 const maxVisible = 7;
-const deck = ref(null);
-const selected = ref(null);
-const detail = ref(null);
-const showAll = ref(false);
-const windowStart = ref(0);
-
+const deck = ref(null), stage = ref(null);
+const selected = ref(null), detail = ref(null), showAll = ref(false);
+const motion = shallowRef(null), changedLayer = ref(false);
 const count = computed(() => props.items.length);
 const index = computed(() => Math.max(0, props.items.findIndex(item => item.id === selected.value)));
+const current = computed(() => props.items[index.value]);
 const stacked = computed(() => count.value >= 3);
 const hasOverflow = computed(() => count.value > maxVisible);
-const current = computed(() => props.items[index.value]);
-const visible = computed(() => stacked.value ? [current.value] : props.items);
+const visibleCount = computed(() => Math.min(count.value, maxVisible));
+const peekHeight = computed(() => count.value === 3 ? 96 : Math.min(44 * (visibleCount.value - 1), 146));
+const row = computed(() => stacked.value ? peekHeight.value / (visibleCount.value - 1) : 0);
+const stackSize = computed(() => stacked.value ? { '--peek-height': peekHeight.value + 'px', '--peek-row': row.value + 'px' } : undefined);
 const relative = delta => props.items[(index.value + delta + count.value) % count.value];
 
-watch([index, count], ([position, length]) => {
-  const start = Math.min(windowStart.value, position, Math.max(0, length - maxVisible));
-  windowStart.value = Math.max(start, position - maxVisible + 1);
+function orderAt(position) {
+  return Array.from({ length: visibleCount.value }, (_, slot) =>
+    props.items[(position + visibleCount.value - 1 - slot) % count.value]);
+}
+const resting = computed(() => stacked.value ? orderAt(index.value) : props.items);
+const visible = computed(() => motion.value
+  ? [...new Map([...motion.value.before, ...motion.value.after].map(item => [item.id, item])).values()]
+  : resting.value);
+const faceId = computed(() => {
+  if (!motion.value) return current.value?.id;
+  return (changedLayer.value ? motion.value.after : motion.value.before).at(-1).id;
 });
-watch(hasOverflow, overflow => { if (!overflow) showAll.value = false; });
+const slotOf = (order, id) => order.findIndex(item => item.id === id);
+const inset = slot => (visibleCount.value - 1 - Math.max(0, slot)) * .018;
+const pose = (x, y, scale = 1, angle = 0) => `translate3d(${x}px,${y}px,0) rotate(${angle}deg) scaleX(${scale})`;
+const slotPose = slot => pose(0, Math.max(slot, 0) * row.value, 1 - inset(slot));
+const remaining = item => daysUntil(item.targetDate, props.today);
 
-const previews = computed(() => {
-  if (!stacked.value) return [];
-  if (count.value === 3) return [relative(1), relative(2)];
-  return props.items.slice(windowStart.value, windowStart.value + maxVisible)
-    .filter(item => item.id !== current.value.id);
-});
-const stackSize = computed(() => {
+function cardStyle(item) {
   if (!stacked.value) return;
-  const rows = Math.min(count.value, maxVisible) - 1;
-  const height = count.value === 3 ? 96 : Math.min(44 * rows, 146);
-  return { '--peek-height': height + 'px', '--peek-row': height / rows + 'px' };
-});
+  const before = motion.value?.before ?? resting.value;
+  const slot = slotOf(before, item.id);
+  const after = motion.value?.after;
+  const nextSlot = after ? slotOf(after, item.id) : slot;
+  return {
+    '--tile-top': Math.max(slot < 0 ? nextSlot : slot, 0) * row.value + 'px',
+    '--tile-scale': 1 - inset(slot < 0 ? nextSlot : slot),
+    '--tile-layer': Math.max(0, (changedLayer.value ? nextSlot : slot) + 1),
+    '--tile-opacity': slot < 0 ? 0 : 1,
+  };
+}
 
-function select(item) {
+function setSelected(item) {
   selected.value = item.id;
   detail.value = null;
+}
+function select(item) {
+  resetDrag();
+  stopMotion();
+  setSelected(item);
+}
+function selectPeek(item, event) {
+  select(item);
+  if (event.detail === 0) nextTick(() => stage.value?.querySelector('.day-face .day-name')?.focus({ preventScroll: true }));
 }
 function closeAll() { showAll.value = false; }
 function selectFromList(item) {
   select(item);
   closeAll();
 }
-function selectPeek(item, event) {
-  select(item);
-  if (event.detail === 0) nextTick(() => deck.value?.querySelector('.day-name')?.focus({ preventScroll: true }));
-}
-// 搜索只切换前卡，不保存或调整顺序。
 defineExpose({
   locate(id) {
     const item = props.items.find(value => value.id === id);
     if (item && stacked.value) select(item);
   }
 });
-const remaining = item => daysUntil(item.targetDate, props.today);
 
-let animation;
-async function step(delta) {
-  select(relative(delta));
+let snap;
+let swipe = null;
+let suppressClick = false;
+function resetDrag() {
+  swipe?.element.style.removeProperty('transform');
+  swipe = null;
+  snap?.cancel();
+  snap = undefined;
+}
+function stopMotion() {
+  const active = motion.value;
+  if (!active) return;
+  motion.value = null;
+  changedLayer.value = false;
+  clearTimeout(active.timer);
+  active.animations.forEach(animation => animation.cancel());
+}
+watch(() => props.items.map(item => item.id), (ids, previous) => {
+  if (ids.length === previous.length && ids.every((id, at) => id === previous[at])) return;
+  resetDrag();
+  stopMotion();
+});
+watch(hasOverflow, overflow => { if (!overflow) closeAll(); });
+onBeforeUnmount(() => {
+  resetDrag();
+  stopMotion();
+});
+
+function movingFrames(id, before, after, delta, side, start) {
+  const from = slotOf(before, id);
+  const to = slotOf(after, id);
+  const edge = Math.min(185, stage.value.clientWidth * .56) * side;
+  const edgeY = Math.max(0, from) * row.value - 8;
+  const upper = visibleCount.value + 2;
+  const initialLayer = delta > 0 ? upper : 0;
+  const finalLayer = delta > 0 ? 0 : upper;
+  return [
+    { transform: start || (from < 0 ? pose(edge, -8, .9, side * 8) : slotPose(from)), opacity: from < 0 ? 0 : 1, zIndex: initialLayer, offset: 0 },
+    { transform: pose(edge, edgeY, .96, side * 8), opacity: 1, zIndex: initialLayer, offset: .39 },
+    { transform: pose(edge, (Math.max(0, to) * row.value + edgeY) / 2, .96, side * 8), opacity: 1, zIndex: finalLayer, offset: .4 },
+    { transform: to < 0 ? pose(edge, -15, .9, side * 8) : slotPose(to), opacity: to < 0 ? 0 : 1, zIndex: finalLayer, offset: 1 },
+  ];
+}
+
+async function step(delta, side = -delta, dragged = null) {
+  if (motion.value || !stacked.value) return;
+  const to = relative(delta);
+  const start = dragged?.style.transform;
+  snap?.cancel();
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !stage.value?.querySelector('.date-tile')?.animate) {
+    dragged?.style.removeProperty('transform');
+    setSelected(to);
+    return;
+  }
+  const before = resting.value;
+  const after = orderAt((index.value + delta + count.value) % count.value);
+  const active = { before, after, animations: [], timer: undefined };
+  motion.value = active;
+  setSelected(to);
   await nextTick();
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  animation?.cancel();
-  animation = deck.value?.querySelector('.day-summary')?.animate?.(
-    [{ transform: `translateX(${delta * 17}px)`, opacity: .55 }, { transform: 'translateX(0)', opacity: 1 }],
-    { duration: 160, easing: 'ease-out' }
-  );
-  // 连续切换时会取消上一段动画，浏览状态已经更新。
-  animation?.finished.catch(() => {});
+  if (motion.value !== active) {
+    dragged?.style.removeProperty('transform');
+    return;
+  }
+
+  const moverId = (delta > 0 ? before : after).at(-1).id;
+  const duration = 310;
+  const done = [];
+  for (const tile of stage.value.querySelectorAll('.date-tile')) {
+    const id = tile.dataset.dateId;
+    const from = slotOf(before, id), next = slotOf(after, id);
+    const isMover = id === moverId;
+    const frames = isMover
+      ? movingFrames(id, before, after, delta, side, start)
+      : [{ transform: slotPose(from < 0 ? next : from), opacity: from < 0 ? 0 : 1 },
+         { transform: slotPose(next < 0 ? from : next), opacity: next < 0 ? 0 : 1 }];
+    const animation = tile.animate(frames, { duration, easing: isMover ? 'cubic-bezier(.22,.67,.33,1)' : 'cubic-bezier(.19,.8,.3,1)', fill: 'forwards' });
+    active.animations.push(animation);
+    done.push(animation.finished.catch(() => {}));
+  }
+  dragged?.style.removeProperty('transform');
+  active.timer = setTimeout(() => {
+    if (motion.value === active) changedLayer.value = true;
+  }, 125);
+  await Promise.all(done);
+  if (motion.value !== active) return;
+  clearTimeout(active.timer);
+  motion.value = null;
+  changedLayer.value = false;
+  await nextTick();
+  active.animations.forEach(animation => animation.cancel());
 }
 
 function navigate(event) {
   if (!stacked.value || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   event.preventDefault();
-  if (event.target.closest('.peek')) deck.value?.focus({ preventScroll: true });
+  if (event.target.closest('.date-tile')) deck.value?.focus({ preventScroll: true });
   step(event.key === 'ArrowLeft' ? -1 : 1);
 }
-
-let swipe = null;
-let suppressClick = false;
 function pointerStart(event) {
   if (!stacked.value || !event.isPrimary || event.button !== 0) return;
   suppressClick = false;
-  if (event.target.closest('.prev, .next, .day-actions')) return;
-  swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, captured: false };
+  if (motion.value || !event.currentTarget.classList.contains('day-face') || event.target.closest('.day-actions')) return;
+  resetDrag();
+  swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, captured: false, element: event.currentTarget };
 }
 function horizontalDistance(event) {
   const dx = event.clientX - swipe.x;
-  const dy = event.clientY - swipe.y;
-  return Math.abs(dx) > Math.abs(dy) * 1.25 ? dx : 0;
+  return Math.abs(dx) > Math.abs(event.clientY - swipe.y) * 1.25 ? dx : 0;
 }
 function pointerMove(event) {
-  if (swipe?.id !== event.pointerId || swipe.captured || Math.abs(horizontalDistance(event)) < 10) return;
-  swipe.captured = true;
-  event.currentTarget.setPointerCapture(event.pointerId);
+  if (swipe?.id !== event.pointerId) return;
+  const distance = horizontalDistance(event);
+  if (!swipe.captured) {
+    if (Math.abs(distance) < 10) return;
+    swipe.captured = true;
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+  const offset = Math.tanh(distance / 118) * 123;
+  swipe.element.style.transform = pose(offset, peekHeight.value - Math.min(5, Math.abs(offset) / 25), 1, offset / 19);
 }
 function pointerEnd(event) {
   if (swipe?.id !== event.pointerId) return;
   const distance = horizontalDistance(event);
-  const switched = Math.abs(distance) >= 36;
-  suppressClick = swipe.captured || switched;
+  const { element, captured } = swipe;
   swipe = null;
-  if (switched) step(distance < 0 ? 1 : -1);
+  suppressClick = captured;
+  if (captured && Math.abs(distance) >= 46) {
+    // 两边都将同一张前卡送回后层，手势方向只决定从哪一侧滑出。
+    step(1, Math.sign(distance), element);
+    return;
+  }
+  const start = element.style.transform;
+  element.style.removeProperty('transform');
+  if (captured && start && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    snap = element.animate?.([{ transform: start }, { transform: slotPose(visibleCount.value - 1) }],
+      { duration: 175, easing: 'cubic-bezier(.2,.8,.25,1)' });
+    snap?.finished.catch(() => {});
+  }
 }
 function pointerCancel(event) {
-  if (swipe?.id === event.pointerId) swipe = null;
+  if (swipe?.id === event.pointerId) resetDrag();
 }
 function pointerLeave(event) {
   if (!swipe?.captured) pointerCancel(event);
@@ -128,40 +237,36 @@ function guardClick(event) {
   <div v-else ref="deck" :class="['day-deck', { pair: count === 2, stack: stacked }]" :style="stackSize"
     :tabindex="stacked ? 0 : undefined" :aria-label="stacked ? '重要日堆叠，使用左右方向键切换' : undefined"
     @keydown.left.right="navigate">
-    <div v-if="stacked" class="peek-stack">
-      <div v-for="(item, position) in previews" :key="item.id" class="peek"
-        :style="{ '--peek-inset': (previews.length - position) * (count === 3 ? 7 : 3) + 'px' }">
-        <button type="button" class="peek-select" :title="item.title" @click="selectPeek(item, $event)">
+    <div ref="stage" :class="['day-stage', { moving: motion }]">
+      <article v-for="item in visible" :key="item.id" :id="'item-' + item.id" :data-date-id="item.id"
+        :class="['date-tile', !stacked || item.id === faceId ? 'day-face' : 'peek', { located: highlighted === item.id }]"
+        :style="cardStyle(item)"
+        @pointerdown="pointerStart" @pointermove="pointerMove" @pointerup="pointerEnd"
+        @pointercancel="pointerCancel" @lostpointercapture.self="pointerCancel" @pointerleave="pointerLeave" @click.capture="guardClick">
+        <div v-if="!stacked || item.id === faceId" class="day-content" :class="{ expanded: detail === item.id }">
+          <div class="day-summary">
+            <button type="button" class="day-name" :aria-expanded="detail === item.id"
+              @click="detail = detail === item.id ? null : item.id"><span>{{ item.title }}</span></button>
+            <time :datetime="item.targetDate">{{ item.targetDate }}</time>
+            <div class="day-count">
+              <small>{{ remaining(item) > 0 ? '还有' : remaining(item) < 0 ? '已过' : '今天' }}</small>
+              <div class="days"><b>{{ Math.abs(remaining(item)) }}</b><span>天</span></div>
+            </div>
+            <div class="day-labels" v-if="item.priority || item.tags?.length">
+              <span v-if="item.priority" class="urgent-mark">优先处理</span>
+              <span v-for="tag in item.tags" :key="tag" class="project-user-tag">#{{ tag.replace(/^#+/, '') }}</span>
+            </div>
+          </div>
+          <div v-if="detail === item.id" class="day-actions">
+            <button type="button" class="text-button" :disabled="!canEdit" @click="emit('edit', item)">编辑</button>
+            <button type="button" class="text-button danger" :disabled="!canEdit" @click="emit('delete', item.id)">删除</button>
+          </div>
+        </div>
+        <button v-else type="button" class="peek-select" :title="item.title" @click="selectPeek(item, $event)">
           <span>{{ item.title }}</span><time v-if="count === 3" :datetime="item.targetDate">{{ item.targetDate }}</time>
         </button>
         <PinnedMark :item="item" />
-      </div>
-    </div>
-
-    <article v-for="item in visible" :key="stacked ? 'active' : item.id" :id="'item-' + item.id"
-      :class="{ located: highlighted === item.id }" class="day-face"
-      @pointerdown="pointerStart" @pointermove="pointerMove" @pointerup="pointerEnd"
-      @pointercancel="pointerCancel" @lostpointercapture.self="pointerCancel" @pointerleave="pointerLeave" @click.capture="guardClick">
-      <div class="day-content" :class="{ expanded: detail === item.id }">
-        <div class="day-summary">
-          <button type="button" class="day-name" :aria-expanded="detail === item.id"
-            @click="detail = detail === item.id ? null : item.id"><span>{{ item.title }}</span></button>
-          <time :datetime="item.targetDate">{{ item.targetDate }}</time>
-          <div class="day-count">
-            <small>{{ remaining(item) > 0 ? '还有' : remaining(item) < 0 ? '已过' : '今天' }}</small>
-            <div class="days"><b>{{ Math.abs(remaining(item)) }}</b><span>天</span></div>
-          </div>
-          <div class="day-labels" v-if="item.priority || item.tags?.length">
-            <span v-if="item.priority" class="urgent-mark">优先处理</span>
-            <span v-for="tag in item.tags" :key="tag" class="project-user-tag">#{{ tag.replace(/^#+/, '') }}</span>
-          </div>
-        </div>
-        <div v-if="detail === item.id" class="day-actions">
-          <button type="button" class="text-button" :disabled="!canEdit" @click="emit('edit', item)">编辑</button>
-          <button type="button" class="text-button danger" :disabled="!canEdit" @click="emit('delete', item.id)">删除</button>
-        </div>
-      </div>
-      <PinnedMark :item="item" />
+      </article>
       <template v-if="stacked">
         <button type="button" class="prev" aria-label="上一个重要日" @click="step(-1)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
@@ -170,8 +275,7 @@ function guardClick(event) {
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
         </button>
       </template>
-    </article>
-
+    </div>
     <div v-if="stacked" class="day-navigation">
       <small class="page" role="status">{{ index + 1 }} / {{ count }}</small>
       <button v-if="hasOverflow" type="button" class="all-dates text-button" aria-haspopup="dialog"
@@ -193,8 +297,9 @@ function guardClick(event) {
   --date-ink:var(--ink); --date-muted:var(--muted); --date-accent:var(--date-count);
   --date-fill:linear-gradient(135deg,var(--date-from),var(--date-to));
 }
-.day-face,.peek { box-sizing:border-box; min-width:0; border:1px solid transparent; color:var(--date-ink); overflow-wrap:anywhere; }
-.day-face { position:relative; min-height:164px; padding:16px; border-radius:14px; text-align:left; background:var(--date-fill); }
+.day-stage { display:contents; }
+.date-tile { box-sizing:border-box; min-width:0; border:1px solid transparent; color:var(--date-ink); overflow-wrap:anywhere; background:var(--date-fill); }
+.day-face { position:relative; min-height:164px; padding:16px; border-radius:14px; text-align:left; }
 .day-actions { display:flex; flex-wrap:wrap; gap:8px; }
 .day-name { display:block; max-width:100%; padding:0; color:inherit; background:transparent; font-size:1.0625rem; line-height:1.35; text-align:inherit; overflow-wrap:anywhere; }
 .day-face time,.day-face small { display:block; margin:0; color:var(--date-muted); font-size:.75rem; }
@@ -203,7 +308,7 @@ function guardClick(event) {
 .days { display:flex; align-items:baseline; gap:5px; color:var(--date-accent); font-size:.875rem; }
 .days b { font-size:2.125rem; line-height:1.2; }
 .day-face .project-user-tag { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
-.day-face > .item-pin-slot { position:absolute; top:0; right:0; }
+.date-tile > .item-pin-slot { position:absolute; top:0; right:0; }
 .day-deck:not(.stack) .day-name { max-width:calc(100% - 36px); }
 
 .pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
@@ -218,28 +323,32 @@ function guardClick(event) {
 .pair .days b { font-size:1.875rem; }
 @media(max-width:360px) { .pair { gap:8px; } .pair .day-face { padding:10px; } }
 
-.stack { display:grid; height:354px; grid-template-columns:minmax(0,1fr); grid-template-rows:var(--peek-height) minmax(0,1fr) 28px; }
-.peek-stack { display:flex; flex-direction:column; }
-.peek {
-  display:flex; align-items:center; gap:4px; flex:0 0 var(--peek-row); min-height:0;
-  margin:0 var(--peek-inset); padding:0; border-color:var(--line); border-radius:13px 13px 0 0;
-  border-bottom:0; text-align:left; background:var(--date-fill); font-size:.8125rem;
+.stack { height:354px; }
+.stack .day-stage {
+  --face-height:calc(326px - var(--peek-height));
+  position:relative; display:block; height:326px; overflow:hidden; isolation:isolate;
+  touch-action:pan-y pinch-zoom; user-select:none;
 }
+.stack .date-tile {
+  position:absolute; inset:0 0 auto; width:100%; height:var(--face-height); min-height:0;
+  transform:translate3d(0,var(--tile-top),0) scaleX(var(--tile-scale)); z-index:var(--tile-layer); opacity:var(--tile-opacity);
+  overflow:hidden; border-color:var(--line); box-shadow:0 3px 7px #243d361c;
+}
+.moving .date-tile { pointer-events:none; }
+.peek { border-radius:13px; }
 .peek-select {
-  display:flex; align-items:center; justify-content:space-between; gap:8px; flex:1; min-width:0;
-  align-self:stretch; padding:0 9px 0 12px; color:inherit; font:inherit; text-align:left; background:transparent;
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  width:100%; height:var(--peek-row); min-height:0; padding:0 9px 0 12px;
+  color:inherit; font:inherit; font-size:.8125rem; text-align:left; background:transparent;
 }
+.peek:has(.pinned-mark) .peek-select { padding-right:30px; }
 .peek-select span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .peek-select:hover span,.stack .day-name:hover { text-decoration:underline; text-underline-offset:2px; }
 .peek-select:focus-visible { outline-offset:-2px; }
 .peek time { flex:none; color:var(--date-muted); font-size:.6875rem; }
-.peek > .item-pin-slot { width:24px; min-height:0; flex:none; margin-right:3px; }
-.peek > .item-pin-slot:empty { display:none; }
+.peek > .item-pin-slot { width:24px; height:var(--peek-row); min-height:0; margin-right:3px; }
 
-.stack .day-face {
-  display:flex; min-height:0; padding:0 50px; border-color:var(--line);
-  text-align:center; touch-action:pan-y pinch-zoom; user-select:none;
-}
+.stack .day-face { display:flex; padding:0 50px; text-align:center; }
 .stack .day-content { display:flex; flex:1; flex-direction:column; justify-content:center; min-width:0; padding:8px 0; }
 .stack .day-name { margin:0 auto; font-size:1.125rem; }
 .stack .day-content:not(.expanded) .day-name span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
@@ -253,14 +362,14 @@ function guardClick(event) {
 .stack .day-actions button { min-height:34px; }
 
 .prev,.next {
-  position:absolute; top:50%; transform:translateY(-50%); display:grid; place-items:center;
-  width:44px; height:44px; min-height:0; padding:0; border-radius:50%;
+  position:absolute; z-index:12; top:calc(var(--peek-height) + var(--face-height) / 2); transform:translateY(-50%);
+  display:grid; place-items:center; width:44px; height:44px; min-height:0; padding:0; border-radius:50%;
   background:var(--panel-1); color:var(--date-accent); box-shadow:0 2px 9px #243d3610;
 }
 .prev { left:5px; }
 .next { right:5px; }
 .prev svg,.next svg { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
-.day-navigation { position:relative; display:grid; place-items:center; }
+.day-navigation { position:relative; display:grid; place-items:center; height:28px; }
 .page { margin:0; color:var(--date-muted); font-size:.75rem; }
 .all-dates { position:absolute; right:0; padding:5px 3px; font-size:.75rem; }
 .date-picker { display:grid; gap:6px; padding:10px 0 0; }
