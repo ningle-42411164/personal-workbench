@@ -1,0 +1,5 @@
+.env
+state.json
+todos.json
+__pycache__/
+*.pyc
