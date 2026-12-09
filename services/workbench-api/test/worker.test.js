@@ -7,6 +7,8 @@ import { Miniflare, createFetchMock } from 'miniflare';
 import { createTodo, createNote, convertNote } from '../../../src/data/workbenchData.js';
 
 const base = 'https://workbench.test';
+const botBase = 'https://api.ningle.app';
+const botToken = 'test-only-workbench-bot-secret';
 const cookies = response => response.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
 
 test('本地 workerd：OAuth授权码+PKCE、未认证拦截及真实D1读写完整闭环', async t => {
@@ -23,15 +25,17 @@ test('本地 workerd：OAuth授权码+PKCE、未认证拦截及真实D1读写完
     .reply(200, { access_token: 'fake-github-token' }, { headers: { 'content-type': 'application/json' } });
   fetchMock.get('https://api.github.com').intercept({ path: '/user', method: 'GET' })
     .reply(200, { id: 275953771 }, { headers: { 'content-type': 'application/json' } });
-  const mf = new Miniflare({
+  const runtimeOptions = {
     modules: true, script: outputFiles[0].text, compatibilityDate: '2026-04-30',
     compatibilityFlags: ['nodejs_compat', 'global_fetch_strictly_public'],
     d1Databases: ['DB'], kvNamespaces: ['OAUTH_KV'], fetchMock,
     bindings: { PUBLIC_BASE_URL: base, FRONTEND_ORIGIN: 'https://ningle-42411164.github.io',
       OWNER_GITHUB_ID: '275953771', GITHUB_CLIENT_ID: 'fake-client', GITHUB_CLIENT_SECRET: 'fake-secret' },
-  });
+  };
+  const mf = new Miniflare({ ...runtimeOptions, bindings: { ...runtimeOptions.bindings, BOT_API_TOKEN: botToken } });
   t.after(() => mf.dispose());
   const call = (path, init = {}) => mf.dispatchFetch(`${base}${path}`, { redirect: 'manual', ...init });
+  const botCall = (path, init = {}) => mf.dispatchFetch(`${botBase}${path}`, { redirect: 'manual', ...init });
   const db = await mf.getD1Database('DB');
   for (const name of readdirSync(new URL('../migrations/', import.meta.url)).filter(name => name.endsWith('.sql')).sort()) {
     const sql = readFileSync(new URL('../migrations/' + name, import.meta.url), 'utf8');
@@ -42,6 +46,17 @@ test('本地 workerd：OAuth授权码+PKCE、未认证拦截及真实D1读写完
   assert.equal(unauthenticated.status, 401);
   assert.match(unauthenticated.headers.get('www-authenticate'), /oauth-protected-resource/);
   assert.equal((await call('/api/items')).status, 401);
+  const botAuth = { Authorization: `Bearer ${botToken}`, 'Content-Type': 'application/json' };
+  const botDisabled = new Miniflare(runtimeOptions);
+  t.after(() => botDisabled.dispose());
+  assert.equal((await botDisabled.dispatchFetch(`${botBase}/api/items`, { headers: botAuth })).status, 401);
+  assert.equal((await botDisabled.dispatchFetch(`${base}/api/items`, { headers: botAuth })).status, 401);
+  assert.equal((await botCall('/api/items')).status, 401);
+  assert.equal((await botCall('/api/items', { headers: { Authorization: `Bearer ${botToken}x` } })).status, 401);
+  assert.equal((await botCall('/api/items', { headers: { ...botAuth, Origin: base } })).status, 403);
+  assert.equal((await botCall('/mcp', { headers: botAuth })).status, 403);
+  assert.equal((await botCall('/oauth/token', { method: 'POST', headers: botAuth })).status, 403);
+  assert.equal((await call('/mcp', { method: 'POST', headers: botAuth, body: '{}' })).status, 401);
   assert.equal((await call('/api/items', { headers: { Origin: 'https://evil.test' } })).status, 403);
   const preflight = await call('/api/items', { method: 'OPTIONS', headers: { Origin: 'https://ningle-42411164.github.io' } });
   assert.equal(preflight.status, 204);
@@ -130,12 +145,26 @@ test('本地 workerd：OAuth授权码+PKCE、未认证拦截及真实D1读写完
   assert.equal(replay.item.id, created.item.id);
   const list = await (await call('/api/items', { headers: auth })).json();
   assert.equal(list.items.length, 1);
+  assert.equal((await botCall('/api/items', { headers: auth })).status, 401);
+  const botList = await botCall('/api/items', { headers: botAuth });
+  assert.equal(botList.status, 200);
+  assert.equal(botList.headers.get('access-control-allow-origin'), null);
+  assert.deepEqual(await botList.json(), list);
   const mcpHeaders = { ...auth, Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': '2025-11-25' };
   const mcpRead = await call('/mcp', { method: 'POST', headers: mcpHeaders, body: JSON.stringify({
     jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_items', arguments: {} },
   }) });
   assert.equal(mcpRead.status, 200, await mcpRead.clone().text());
   assert.equal((await mcpRead.json()).result.structuredContent.items[0].item.id, created.item.id);
+  const botCreated = await botCall('/api/items', { method: 'POST', headers: botAuth, body: JSON.stringify({
+    requestId: 'bot-runtime-create', type: 'todo', title: '机器人运行夹具', urgent: true,
+  }) });
+  assert.equal(botCreated.status, 201);
+  const botRecord = await botCreated.json();
+  assert.equal((await call(`/api/items/${botRecord.item.id}`, { headers: auth })).status, 200);
+  const botDeleted = await botCall(`/api/items/${botRecord.item.id}`, { method: 'DELETE', headers: botAuth,
+    body: JSON.stringify({ requestId: 'bot-runtime-delete', expectedVersion: botRecord.version }) });
+  assert.equal(botDeleted.status, 200);
   const patch = await call(`/api/projects/${created.item.id}`, { method: 'PATCH', headers: auth, body: JSON.stringify({
     requestId: 'runtime-patch-1', expectedVersion: 1, fields: { currentSituation: '真实D1事务已验证' },
   }) });

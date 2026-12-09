@@ -1,10 +1,21 @@
 import OAuthProvider from '@cloudflare/workers-oauth-provider';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { D1Store } from './store.js';
 import { WorkbenchService, READ_SCOPE, WRITE_SCOPE } from './service.js';
 import { handleApi, json } from './http.js';
 import { handleAuthorization } from './authorization.js';
 import { ApiError, publicError } from './errors.js';
 import { diagnoseTokenResponse, browserBindingHelp } from './authorizationDiagnostics.js';
+
+const BOT_ORIGIN = 'https://api.ningle.app';
+
+function matchesBotToken(request, secret) {
+  if (typeof secret !== 'string' || !secret) return false;
+  const token = /^Bearer ([A-Za-z0-9._~+/-]+=*)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
+  if (!token) return false;
+  const digest = value => createHash('sha256').update(value).digest();
+  return timingSafeEqual(digest(token), digest(secret));
+}
 
 export function validateConfig(env) {
   let base;
@@ -57,12 +68,25 @@ export default {
     }
     if (!validateConfig(env)) return json({ code: 'NOT_CONFIGURED', message: '服务尚未完成部署配置。' }, 503);
     const origin = request.headers.get('origin');
+    const onBotOrigin = url.origin === BOT_ORIGIN && url.origin !== env.PUBLIC_BASE_URL;
+    const isRest = url.pathname.startsWith('/api/');
     const allowed = new Set([env.PUBLIC_BASE_URL, 'https://chatgpt.com', env.FRONTEND_ORIGIN].filter(Boolean));
-    if (url.origin !== env.PUBLIC_BASE_URL || (origin && !allowed.has(origin))) {
+    if (onBotOrigin ? !isRest || origin !== null || request.method === 'OPTIONS' :
+      url.origin !== env.PUBLIC_BASE_URL || (origin && !allowed.has(origin))) {
       return json({ code: 'ORIGIN_REJECTED', message: '请求来源不受支持。' }, 403);
     }
     if (request.method === 'OPTIONS') return withHeaders(new Response(null, { status: 204 }), origin, true);
     try {
+      if (isRest && matchesBotToken(request, env.BOT_API_TOKEN)) {
+        const id = String(env.OWNER_GITHUB_ID);
+        const service = new WorkbenchService(new D1Store(env.DB, id), { id, scopes: [READ_SCOPE, WRITE_SCOPE] });
+        return withHeaders(await handleApi(await boundedRequest(request), service, env.PUBLIC_BASE_URL), origin, !onBotOrigin);
+      }
+      if (onBotOrigin) {
+        return withHeaders(json({ code: 'UNAUTHORIZED', message: '需要有效的 Bearer 凭据。' }, 401, {
+          'WWW-Authenticate': 'Bearer',
+        }), null, false);
+      }
       const provider = new OAuthProvider({
         apiRoute: ['/mcp', '/api/'],
         apiHandler: {
