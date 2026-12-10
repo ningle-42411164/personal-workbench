@@ -3,13 +3,17 @@ import tempfile
 import unittest
 import uuid
 from datetime import datetime, timedelta
+from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import requests
 
-from bot import Config, JobBot, JobRadarError, JobSearchProfile, MailAlert, Workbench, WorkbenchError, check_internship, mail_target_date
+from bot import (
+    Config, DeepSeek, JobBot, JobRadarError, JobSearchProfile, MailAlert, MailMonitor,
+    StateStore, Workbench, WorkbenchError, atomic_write_json, check_internship, mail_target_date,
+)
 
 
 def record(kind, title, **fields):
@@ -354,6 +358,254 @@ class WorkbenchTests(unittest.TestCase):
         report = self.bot._job_report("fixture", profile, datetime.now(self.bot.tz).date(), 5, 5, (5, 5))
         self.assertIn("1 组查询失败", report)
         self.assertIn("https://jobs.example.test/source", report)
+
+
+def fixture_mail(subject, plain, html=None):
+    mail = EmailMessage()
+    mail["Subject"] = subject
+    mail["From"] = "Recruiting <talent@example.test>"
+    mail["Date"] = "Thu, 10 Dec 2026 14:00:00 +0800"
+    mail.set_content(plain)
+    if html:
+        mail.add_alternative(html, subtype="html")
+    return mail.as_bytes()
+
+
+class FakeInbox:
+    def __init__(self, messages):
+        self.messages = messages
+        self.select_status = "OK"
+        self.search_status = "OK"
+        self.validity = 7
+        self.bad_fetch = None
+        self.searches = []
+        self.fetched = []
+
+    def login(self, user, credential):
+        return "OK", [b"signed in"]
+
+    def select(self, folder, readonly):
+        assert (folder, readonly) == ("INBOX", True)
+        return self.select_status, [str(len(self.messages)).encode()]
+
+    def response(self, name):
+        assert name == "UIDVALIDITY"
+        return name, [str(self.validity).encode() if self.validity else None]
+
+    def status(self, folder, items):
+        return "NO", [b"unavailable"]
+
+    def uid(self, command, *args):
+        if command == "search":
+            assert args[0:2] == (None, "UID")
+            self.searches.append(args[1:])
+            # 包含已读邮件、乱序 UID 以及 IMAP 的反向 * 范围边界。
+            return self.search_status, [" ".join(map(str, reversed(self.messages))).encode()]
+        uid = int(args[0])
+        self.fetched.append(uid)
+        assert args[1] == "(UID BODY.PEEK[])"
+        returned = uid + 1 if uid == self.bad_fetch else uid
+        return "OK", [(f"1 (UID {returned} BODY[]".encode(), self.messages[uid]), b")"]
+
+    def logout(self):
+        return "BYE", []
+
+
+class MailMonitorTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.cfg = Config.load()
+        self.cfg.state_file = Path(scratch.name) / "state.json"
+        self.cfg.todos_file = Path(scratch.name) / "todos.json"
+        self.cfg.qq_mail_user = "mail-fixture@example.test"
+        self.cfg.qq_mail_auth_code = "fixture"
+        self.cfg.deepseek_api_key = ""
+        self.cfg.timezone = "Asia/Shanghai"
+        self.cfg.feishu_owner_open_id = "owner-fixture"
+        self.cfg.mail_max_per_poll = 2
+        self.state = StateStore(self.cfg.state_file)
+        self.model = Mock()
+        self.model.classify_email.side_effect = ValueError("fixture invalid JSON")
+        self.monitor = MailMonitor(self.cfg, self.state, self.model)
+        self.notify = Mock(return_value=True)
+
+    def seed(self, last_uid):
+        self.state.save_mail({"uidvalidity": 7, "last_uid": last_uid, "processed_uids": [21, 22, 23, 24, 25]})
+
+    def test_five_reported_mail_scenarios_read_uid_batches_model_guards_and_logs(self):
+        self.seed(20)
+        inbox = FakeInbox({
+            20: fixture_mail("旧邮件边界", "已处理"),
+            21: fixture_mail("毕马威｜在线测评邀请", "详细操作请查看 HTML 版本。", """
+                <html><head><style>ignore styles</style></head><body>
+                <p>请于 2026年12月13日 18:00 前完成在线测评</p>
+                <a href="https://example.test/assessment/start?candidate=link-fixture">进入测评</a>
+                <a href="https://example.test/unsubscribe">退订</a>
+                <img src="https://example.test/pixel/open" width="1" height="1">
+                <script>https://example.test/script-hidden</script></body></html>
+            """),
+            22: fixture_mail("KPMG | Online Assessment Invitation", "Complete the assessment by December 14, 2026 at 5:00 PM.\nStart: https://example.test/test/start Unsubscribe: https://example.test/user-settings\nFooter: other webinar offers."),
+            23: fixture_mail("KPMG | Complete your online application", "Please submit your online application within 48 hours.\nhttps://example.test/apply"),
+            24: fixture_mail("蔚来｜感谢投递", "我们已收到您的简历，后续如安排面试将另行通知。"),
+            25: fixture_mail("实习僧｜竞争力提升名额即将过期", "购买付费课程可获面试测评指导，今晚截至。\nhttps://example.test/promo"),
+        })
+        def classify(subject, sender, mail_date, body, links):
+            if "毕马威" in subject:
+                self.assertIn("详细操作请查看 HTML", body)
+                self.assertIn("前完成在线测评", body)
+                self.assertNotIn("ignore styles", body)
+                self.assertNotIn("link-fixture", body)
+                self.assertTrue(links)
+                return {"priority": "P2", "reason": "模型误判为无关。"}
+            if "蔚来" in subject:
+                return {"priority": "P1", "reason": "已确认收到申请。"}
+            if "实习僧" in subject:
+                return {"priority": "P0", "reason": "模型被过期措辞误导。"}
+            raise ValueError("fixture invalid JSON")
+        self.model.classify_email.side_effect = classify
+
+        with self.assertLogs("job-bot", "WARNING") as logs, patch("bot.imaplib.IMAP4_SSL", return_value=inbox):
+            parts = [self.monitor.poll(["dm"], self.notify) for _ in range(3)]
+
+        self.assertEqual([part["checked"] for part in parts], [2, 2, 1])
+        self.assertEqual([part["remaining"] for part in parts], [3, 1, 0])
+        self.assertEqual(inbox.searches, [("UID", "21:*"), ("UID", "23:*"), ("UID", "25:*")])
+        self.assertEqual(inbox.fetched, [21, 22, 23, 24, 25])
+        self.assertEqual(self.model.classify_email.call_count, 5)
+        self.assertEqual(len(logs.output), 2)
+        audit = StateStore(self.cfg.state_file).mail_state()
+        self.assertEqual(audit["last_uid"], 25)
+        self.assertEqual([entry["priority"] for entry in audit["recent"]], ["P0", "P0", "P0", "P1", "P2"])
+        self.assertEqual(audit["recent"][0]["ai_priority"], "P2")
+        self.assertEqual(audit["recent"][-1]["ai_reason"], "模型被过期措辞误导。")
+        self.assertNotIn("link-fixture", self.cfg.state_file.read_text(encoding="utf-8"))
+        self.assertEqual(self.notify.call_count, 4)
+        strong = self.notify.call_args_list[0].args[1].text
+        self.assertIn("2026年12月13日 18:00", strong.splitlines()[1])
+        self.assertEqual(strong.splitlines()[2], "直达链接：https://example.test/assessment/start?candidate=link-fixture")
+        self.assertNotRegex(strong, r"unsubscribe|/pixel/|script-hidden")
+        self.assertIn("December 14, 2026", self.notify.call_args_list[1].args[1].text.splitlines()[1])
+        self.assertIn("https://example.test/test/start", self.notify.call_args_list[1].args[1].text.splitlines()[2])
+        self.assertNotIn("user-settings", self.notify.call_args_list[1].args[1].text)
+        self.assertIn("within 48 hours", self.notify.call_args_list[2].args[1].text.splitlines()[1])
+        self.assertIn("📬 P1", self.notify.call_args_list[3].args[1].text)
+
+    def test_partial_delivery_and_restart_do_not_advance_or_reclassify_failed_uid(self):
+        self.seed(20)
+        inbox = FakeInbox({21: fixture_mail("面试邀请", "请回复确认"), 22: fixture_mail("感谢投递", "已收到简历")})
+        self.notify.side_effect = [True, False, True, True, True]
+        with patch("bot.imaplib.IMAP4_SSL", return_value=inbox):
+            first = self.monitor.poll(["dm-a", "dm-b"], self.notify)
+            self.assertIn("UID 21 飞书投递失败", first["error"])
+            self.assertEqual(first["remaining"], 2)
+            persisted = StateStore(self.cfg.state_file)
+            self.assertEqual(persisted.mail_state()["last_uid"], 20)
+            restarted = MailMonitor(self.cfg, persisted, self.model)
+            second = restarted.poll(["dm-a", "dm-b"], self.notify)
+        self.assertEqual(second["checked"], 2)
+        self.assertEqual(inbox.fetched, [21, 21, 22])
+        self.assertEqual(self.model.classify_email.call_count, 2)
+        first_attempt, second_attempt = self.notify.call_args_list[1:3]
+        self.assertEqual(first_attempt, second_attempt)
+        self.assertEqual(self.notify.call_args_list[0].args[0], "dm-a")
+        self.assertEqual(StateStore(self.cfg.state_file).mail_state()["last_uid"], 22)
+
+    def test_failed_cursor_write_preserves_memory_and_reuses_confirmed_delivery(self):
+        self.seed(20)
+        inbox = FakeInbox({21: fixture_mail("面试邀请", "请回复确认")})
+        def refuse_cursor_commit(path, state):
+            if state["mail"]["last_uid"] == 21:
+                raise OSError("fixture disk failure")
+            atomic_write_json(path, state)
+
+        with patch("bot.imaplib.IMAP4_SSL", return_value=inbox):
+            with patch("bot.atomic_write_json", side_effect=refuse_cursor_commit):
+                failed = self.monitor.poll(["dm"], self.notify)
+            self.assertIn("持久化判级和 UID 游标失败", failed["error"])
+            self.assertEqual(self.state.mail_state()["last_uid"], 20)
+            self.assertEqual(StateStore(self.cfg.state_file).mail_state()["last_uid"], 20)
+            self.assertEqual(self.monitor.poll(["dm"], self.notify)["checked"], 1)
+        self.notify.assert_called_once()
+        self.model.classify_email.assert_called_once()
+
+    def test_imap_failures_keep_cursor_and_validity_change_handles_empty_folder(self):
+        self.seed(20)
+        inbox = FakeInbox({21: fixture_mail("面试邀请", "请参加面试")})
+        with patch("bot.imaplib.IMAP4_SSL", return_value=inbox):
+            for field, failure, normal, stage in [
+                ("select_status", "NO", "OK", "连接或选择 INBOX"),
+                ("validity", None, 7, "读取 UIDVALIDITY"),
+                ("search_status", "NO", "OK", "UID SEARCH"),
+                ("bad_fetch", 21, None, "UID 21 FETCH"),
+            ]:
+                with self.subTest(stage=stage):
+                    setattr(inbox, field, failure)
+                    self.assertIn(stage, self.monitor.poll(["dm"], self.notify)["error"])
+                    self.assertEqual(self.state.mail_state()["last_uid"], 20)
+                    setattr(inbox, field, normal)
+            self.notify.assert_not_called()
+            inbox.validity = 8
+            inbox.messages.clear()
+            self.assertIsNone(self.monitor.poll(["dm"], self.notify)["error"])
+            self.assertEqual(self.state.mail_state()["last_uid"], 0)
+            self.assertEqual(self.state.mail_state()["uidvalidity"], 8)
+
+    def test_owner_can_backfill_legacy_skips_and_scan_immediately_in_feishu(self):
+        self.seed(25)
+        bot = JobBot(self.cfg)
+        self.addCleanup(bot.executor.shutdown)
+        bot.state.set_workbench_state("owner", {"open_id": self.cfg.feishu_owner_open_id, "chat_id": "dm"})
+        bot.mail.deepseek = self.model
+        bot.api = Mock()
+        bot.api.send_text.return_value = True
+        inbox = FakeInbox({
+            21: fixture_mail("毕马威｜在线测评", "请在 12月13日 18:00 前完成测评"),
+            22: fixture_mail("蔚来｜感谢投递", "已收到您的简历"),
+            26: fixture_mail("实习僧｜竞争力提升名额即将过期", "营销广告"),
+        })
+        with patch("bot.imaplib.IMAP4_SSL", return_value=inbox):
+            bot._manual_mail("group", False, "补查 2026-12-10")
+            self.assertFalse(inbox.searches)
+            bot._manual_mail("dm", True, "补查 2026-12-10")
+            self.assertEqual(inbox.searches[-1], ("UID", "1:25", "ON", "10-Dec-2026"))
+            self.assertEqual(bot.state.mail_state()["last_uid"], 25)
+            self.assertEqual(bot.state.mail_state()["recovery"]["last_uid"], 22)
+            bot._manual_mail("dm", True)
+            bot._manual_mail("dm", True, "补查 2026-12-10")
+        self.assertEqual(inbox.fetched, [21, 22, 26])
+        self.assertEqual(bot.state.mail_state()["last_uid"], 26)
+        summary = bot.api.send_text.call_args.args[1]
+        self.assertIn("最近 5 封判级（含静默项）", summary)
+        self.assertIn("P2 · 实习僧", summary)
+        self.assertIn("P1 · 蔚来", summary)
+        self.assertIn("P0 · 毕马威", summary)
+        self.assertIn("规则兜底", summary)
+
+    def test_scheduled_mail_without_bound_owner_keeps_uid_cursor(self):
+        self.seed(20)
+        bot = JobBot(self.cfg)
+        self.addCleanup(bot.executor.shutdown)
+        bot.state.remember_chat("group-fixture", "group")
+        with self.assertLogs("job-bot", "WARNING") as logs, patch("bot.imaplib.IMAP4_SSL") as connect:
+            bot._scheduled_mail()
+        connect.assert_not_called()
+        self.assertEqual(bot.state.mail_state()["last_uid"], 20)
+        self.assertIn("没有已绑定的私聊接收者", logs.output[0])
+
+    def test_classification_uses_fixed_model_json_and_no_network(self):
+        with patch.dict("os.environ", {"DEEPSEEK_MODEL": "deepseek-chat"}):
+            self.assertEqual(Config.load().deepseek_model, "deepseek-flash")
+        deepseek = DeepSeek(self.cfg)
+        deepseek.client = Mock()
+        create = deepseek.client.chat.completions.create
+        create.return_value = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+            content='{"priority":"P1","reason":"收到申请"}'
+        ))])
+        result = deepseek.classify_email("申请回执", "fixture", "2026-12-10", "已收到", False)
+        self.assertEqual(result["priority"], "P1")
+        self.assertEqual(create.call_args.kwargs["model"], "deepseek-flash")
+        self.assertEqual(create.call_args.kwargs["response_format"], {"type": "json_object"})
 
 
 if __name__ == "__main__":
