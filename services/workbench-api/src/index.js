@@ -7,7 +7,27 @@ import { handleAuthorization } from './authorization.js';
 import { ApiError, publicError } from './errors.js';
 import { diagnoseTokenResponse, browserBindingHelp } from './authorizationDiagnostics.js';
 
-const BOT_ORIGIN = 'https://api.ningle.app';
+const WEB_API_ORIGIN = 'https://api.ningle.app';
+const WEB_FRONTEND_ORIGIN = 'https://workbench.ningle.app';
+const PAGES_ORIGIN = 'https://ningle-42411164.github.io';
+const WEB_OAUTH_PATHS = new Set([
+  '/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource',
+  '/authorize', '/authorize/decision', '/auth/github/callback', '/oauth/register', '/oauth/token',
+]);
+
+function webOAuthKv(kv) {
+  // 复用物理 KV，隔离网页的客户端、授权事务和令牌，保留 MCP 现有的键和授权。
+  const prefix = 'workbench-web:';
+  return {
+    get: (key, options) => kv.get(prefix + key, options),
+    put: (key, value, options) => kv.put(prefix + key, value, options),
+    delete: key => kv.delete(prefix + key),
+    async list(options) {
+      const page = await kv.list({ ...options, prefix: prefix + (options?.prefix ?? '') });
+      return { ...page, keys: page.keys.map(key => ({ ...key, name: key.name.slice(prefix.length) })) };
+    },
+  };
+}
 
 function matchesBotToken(request, secret) {
   if (typeof secret !== 'string' || !secret) return false;
@@ -68,43 +88,50 @@ export default {
     }
     if (!validateConfig(env)) return json({ code: 'NOT_CONFIGURED', message: '服务尚未完成部署配置。' }, 503);
     const origin = request.headers.get('origin');
-    const onBotOrigin = url.origin === BOT_ORIGIN && url.origin !== env.PUBLIC_BASE_URL;
+    const onWebOrigin = url.origin === WEB_API_ORIGIN && url.origin !== env.PUBLIC_BASE_URL;
     const isRest = url.pathname.startsWith('/api/');
-    const allowed = new Set([env.PUBLIC_BASE_URL, 'https://chatgpt.com', env.FRONTEND_ORIGIN].filter(Boolean));
-    if (onBotOrigin ? !isRest || origin !== null || request.method === 'OPTIONS' :
-      url.origin !== env.PUBLIC_BASE_URL || (origin && !allowed.has(origin))) {
+    const frontendOrigins = new Set([
+      WEB_FRONTEND_ORIGIN, PAGES_ORIGIN, env.FRONTEND_ORIGIN,
+      ...(env.FRONTEND_ORIGINS ?? '').split(',').map(value => value.trim()),
+    ].filter(Boolean));
+    const allowed = new Set([url.origin, ...frontendOrigins]);
+    if (!onWebOrigin) allowed.add('https://chatgpt.com');
+    if ((onWebOrigin ? !isRest && !WEB_OAUTH_PATHS.has(url.pathname) : url.origin !== env.PUBLIC_BASE_URL) ||
+        (origin !== null && !allowed.has(origin))) {
       return json({ code: 'ORIGIN_REJECTED', message: '请求来源不受支持。' }, 403);
     }
     if (request.method === 'OPTIONS') return withHeaders(new Response(null, { status: 204 }), origin, true);
+    const issuer = onWebOrigin ? WEB_API_ORIGIN : env.PUBLIC_BASE_URL;
     try {
-      if (isRest && matchesBotToken(request, env.BOT_API_TOKEN)) {
+      const botAuthenticated = matchesBotToken(request, env.BOT_API_TOKEN);
+      if (onWebOrigin && botAuthenticated && (!isRest || origin !== null)) {
+        return json({ code: 'ORIGIN_REJECTED', message: '请求来源不受支持。' }, 403);
+      }
+      if (isRest && botAuthenticated) {
         const id = String(env.OWNER_GITHUB_ID);
         const service = new WorkbenchService(new D1Store(env.DB, id), { id, scopes: [READ_SCOPE, WRITE_SCOPE] });
-        return withHeaders(await handleApi(await boundedRequest(request), service, env.PUBLIC_BASE_URL), origin, !onBotOrigin);
-      }
-      if (onBotOrigin) {
-        return withHeaders(json({ code: 'UNAUTHORIZED', message: '需要有效的 Bearer 凭据。' }, 401, {
-          'WWW-Authenticate': 'Bearer',
-        }), null, false);
+        return withHeaders(await handleApi(await boundedRequest(request), service, issuer), origin, !onWebOrigin);
       }
       const provider = new OAuthProvider({
-        apiRoute: ['/mcp', '/api/'],
+        apiRoute: onWebOrigin ? ['/api/'] : ['/mcp', '/api/'],
         apiHandler: {
           async fetch(protectedRequest, protectedEnv, protectedCtx) {
             const id = protectedCtx.props?.userId;
             if (id !== String(protectedEnv.OWNER_GITHUB_ID)) return json({ code: 'OWNER_ONLY', message: '此工作台仅允许所有者使用。' }, 403);
             const principal = { id, scopes: protectedCtx.auth?.scope ?? [] };
             const service = new WorkbenchService(new D1Store(protectedEnv.DB, id), principal);
-            return handleApi(protectedRequest, service, protectedEnv.PUBLIC_BASE_URL);
+            return handleApi(protectedRequest, service, issuer);
           },
         },
-        defaultHandler: { fetch: handleAuthorization },
+        defaultHandler: { fetch: (authRequest, authEnv) => handleAuthorization(authRequest, authEnv, {
+          issuer, redirectOrigins: onWebOrigin ? frontendOrigins : undefined,
+        }) },
         authorizeEndpoint: '/authorize', tokenEndpoint: '/oauth/token', clientRegistrationEndpoint: '/oauth/register',
         scopesSupported: [READ_SCOPE, WRITE_SCOPE, 'offline_access'], requiredScopes: [READ_SCOPE],
         accessTokenTTL: 3600, refreshTokenTTL: 2592000,
         // MCP 和网页 API 属于同一受保护服务，audience 覆盖整个服务而非仅 /mcp。
-        resourceMetadata: { resource: env.PUBLIC_BASE_URL, authorization_servers: [env.PUBLIC_BASE_URL] },
-        clientIdMetadataDocumentEnabled: true,
+        resourceMetadata: { resource: issuer, authorization_servers: [issuer] },
+        clientIdMetadataDocumentEnabled: !onWebOrigin,
       });
       const bounded = await boundedRequest(request);
       let stage;
@@ -112,12 +139,16 @@ export default {
         const grant = new URLSearchParams(await bounded.clone().text()).get('grant_type');
         stage = grant === 'authorization_code' ? 'code_exchange' : grant === 'refresh_token' ? 'token_refresh' : 'token_request';
       }
-      let response = await provider.fetch(bounded, env, ctx);
+      // 库会把 OAuth helpers 缓存在传入的 env，网页请求必须从自己的 provider 初始化。
+      const oauthEnv = onWebOrigin ? { ...env, OAUTH_KV: webOAuthKv(env.OAUTH_KV), OAUTH_PROVIDER: undefined } : env;
+      let response = await provider.fetch(bounded, oauthEnv, ctx);
       if (stage) response = await diagnoseTokenResponse(response, stage);
       return withHeaders(response, origin, true);
     } catch (error) {
       const failure = publicError(error);
-      const help = browserBindingHelp(request, failure, env.FRONTEND_ORIGIN);
+      const frontendUrl = onWebOrigin ? `${WEB_FRONTEND_ORIGIN}/` :
+        env.FRONTEND_ORIGIN && new URL('/personal-workbench/', env.FRONTEND_ORIGIN).href;
+      const help = browserBindingHelp(request, failure, frontendUrl);
       if (help) return withHeaders(help, origin, true);
       return withHeaders(json({ code: failure.code, message: failure.message, ...(failure.diagnostic ? { diagnostic: failure.diagnostic } : {}) }, failure.status), origin, true);
     }

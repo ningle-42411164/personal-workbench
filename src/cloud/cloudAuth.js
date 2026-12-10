@@ -5,7 +5,7 @@ import { createOAuthClient } from './oauthClient.js';
 const interrupted = () => new DOMException('连接操作已取消', 'AbortError');
 
 // 这是一个所有者的浏览器连接，不是注册、用户表或账号管理系统。
-export function createCloudAuth({ config = CLOUD_CONFIG, vault = createCredentialVault(), client = createOAuthClient(config), now = Date.now, cryptography = globalThis.crypto } = {}) {
+export function createCloudAuth({ config = CLOUD_CONFIG, vault = createCredentialVault({ issuer: config.issuer }), client = createOAuthClient(config), now = Date.now, cryptography = globalThis.crypto } = {}) {
   let access;
   let generation = 0;
   let controller = new AbortController();

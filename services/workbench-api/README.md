@@ -95,6 +95,8 @@ SDK 版本固定在仍维护的 v1.32.2，采用 Web Standards Streamable HTTP �
 
 ## 后续部署所需资料（不要在聊天粘贴 secret）
 
+为现有 `personal-workbench-api-test` 开通自定义网页域名时，按[自定义域名上线清单](../../docs/custom-domain-deployment.md)配置。下文的 D1、KV 和 `GITHUB_CLIENT_*` 初始化步骤适用于新建环境。
+
 当前配置已绑定专用测试 Worker、D1 和 OAuth KV；缺少 GitHub OAuth secrets 时仍返回 503，不会开放匿名事项读写。
 
 部署阶段需：

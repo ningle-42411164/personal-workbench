@@ -9,6 +9,7 @@
   "vars": {
     "PUBLIC_BASE_URL": "https://YOUR-WORKER.workers.dev",
     "FRONTEND_ORIGIN": "https://YOUR-PAGES-HOST",
+    "FRONTEND_ORIGINS": "https://preview.example.com,https://another.example.com",
     "OWNER_GITHUB_ID": "YOUR-NUMERIC-ID"
   },
   "d1_databases": [

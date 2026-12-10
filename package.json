@@ -10,7 +10,8 @@
     "test": "node --test tests/*.test.js",
     "build:offline": "node scripts/build.mjs offline",
     "build:all": "npm run build:cloud && npm run build:offline",
-    "build:cloud": "node scripts/build.mjs cloud"
+    "build:cloud": "node scripts/build.mjs cloud",
+    "build:pages": "node scripts/build.mjs pages"
   },
   "dependencies": {
     "fractional-indexing": "3.2.0",

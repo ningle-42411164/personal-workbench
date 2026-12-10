@@ -37,9 +37,13 @@ function fixture(t, items = [], { ownerPhone = true } = {}) {
 test('来源门控：正式地址的华为手机/手机 PWA 可纳入，电脑、小窗口、触屏电脑及隔离地址不可纳入', () => {
   assert.equal(isOwnerPhoneTarget(production, huawei), true);
   assert.equal(isOwnerPhoneTarget(production, { ...huawei, standalone: true }), true);
+  const customDomain = { origin: 'https://workbench.ningle.app', pathname: '/' };
+  assert.equal(isOwnerPhoneTarget(customDomain, huawei), true);
+  assert.equal(isOwnerPhoneTarget({ ...customDomain, origin: 'https://preview.pages.dev' }, huawei), false);
   assert.equal(isOwnerPhoneTarget(production, { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Mobile', maxTouchPoints: 5 }), true);
   const desktop = { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130 Edg/130', maxTouchPoints: 10, userAgentData: { mobile: false, platform: 'Windows' } };
   assert.equal(isOwnerPhoneTarget(production, desktop), false);
+  assert.equal(isOwnerPhoneTarget(customDomain, desktop), false);
   assert.equal(isOwnerPhoneTarget(production, { ...desktop, userAgentData: { mobile: true } }), false);
   assert.equal(isOwnerPhoneTarget({ origin: 'http://127.0.0.1:4316', pathname: '/personal-workbench/' }, huawei), false);
   assert.equal(isOwnerPhoneTarget({ ...production, pathname: '/another-project/' }, huawei), false);

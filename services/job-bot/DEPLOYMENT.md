@@ -16,7 +16,7 @@
 
 `WORKBENCH_API_URL` 或 `WORKBENCH_API_TOKEN` 缺失时，`/待办` 使用原有 `todos.json`。已启用云端但请求失败时，飞书会提示错误。配置所有者后，工作台和邮件提醒在该所有者的私聊送达，首次请在飞书私聊发 `/待办` 建立推送会话。
 
-Worker 的 Bot Bearer 访问范围为 `/api/*`，服务归属为原有所有者。网页和 ChatGPT 继续使用原 `workers.dev` 地址上的 GitHub OAuth 和 MCP。自定义域名处理服务端 Bearer 请求。
+Worker 的 Bot Bearer 访问范围为 `/api/*`，服务归属为原有所有者。自定义域名同时提供独立的网页 OAuth 与服务端 Bearer 接入。ChatGPT 使用原 `workers.dev` 地址上的 GitHub OAuth 和 MCP。网页域名上线时沿用飞书现有配置。
 
 | 操作 | REST 契约 |
 | --- | --- |

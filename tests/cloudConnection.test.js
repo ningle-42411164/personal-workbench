@@ -5,7 +5,7 @@ import { createCredentialVault } from '../src/cloud/credentialVault.js';
 import { createCloudAuth, captureOAuthCallback } from '../src/cloud/cloudAuth.js';
 import { createCloudController } from '../src/cloud/cloudController.js';
 import { createWorkbenchApi } from '../src/cloud/workbenchApi.js';
-import { CLOUD_CONFIG } from '../src/cloud/cloudConfig.js';
+import { CLOUD_CONFIG, LEGACY_ISSUER } from '../src/cloud/cloudConfig.js';
 import { createProject } from '../src/data/workbenchData.js';
 import { needsBrowserConnection, browserConnectionUrl } from '../src/cloud/browserConnection.js';
 
@@ -27,6 +27,21 @@ function setup() {
   const auth = createCloudAuth({ vault, client, now: () => clock });
   return { vault, indexedDB, client, auth, setClock(value) { clock = value; }, get refreshes() { return refreshes; } };
 }
+
+test('自定义 API 与旧 API 各自恢复已保存的浏览器连接', async () => {
+  assert.equal(CLOUD_CONFIG.issuer, 'https://api.ningle.app');
+  const indexedDB = new IDBFactory();
+  const legacy = createCredentialVault({ indexedDB });
+  const web = createCredentialVault({ indexedDB, issuer: CLOUD_CONFIG.issuer });
+  await legacy.put('session', { clientId: 'legacy-browser-client' });
+  await legacy.put('client-write', { clientId: 'legacy-write-client' });
+  assert.equal(await web.get('session'), null);
+  assert.equal(await web.get('client-write'), null);
+  await web.put('session', { clientId: 'web-browser-client' });
+  const oldEntry = createCredentialVault({ indexedDB, issuer: LEGACY_ISSUER });
+  assert.equal((await oldEntry.get('session')).clientId, 'legacy-browser-client');
+  assert.equal((await web.get('session')).clientId, 'web-browser-client');
+});
 async function authorize(context) {
   await context.auth.login();
   const transaction = await context.vault.get('transaction');

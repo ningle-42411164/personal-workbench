@@ -3,12 +3,16 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
-import { Miniflare, createFetchMock } from 'miniflare';
+import { Miniflare } from 'miniflare';
 import { createTodo, createNote, convertNote } from '../../../src/data/workbenchData.js';
+import { createOAuthClient } from '../../../src/cloud/oauthClient.js';
 
 const base = 'https://workbench.test';
 const botBase = 'https://api.ningle.app';
 const botToken = 'test-only-workbench-bot-secret';
+const webOrigin = 'https://workbench.ningle.app';
+const pagesOrigin = 'https://ningle-42411164.github.io';
+const previewOrigin = 'https://preview.example.test';
 const cookies = response => response.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
 
 test('本地 workerd：OAuth授权码+PKCE、未认证拦截及真实D1读写完整闭环', async t => {
@@ -18,21 +22,27 @@ test('本地 workerd：OAuth授权码+PKCE、未认证拦截及真实D1读写完
     format: 'esm', platform: 'neutral', conditions: ['workerd', 'worker', 'browser'],
     mainFields: ['browser', 'module', 'main'], external: ['cloudflare:*', 'node:*'], target: 'es2022',
   });
-  const fetchMock = createFetchMock();
-  // 整个运行测试禁止真实外连：GitHub仅使用虚构身份响应，不上传代码或数据。
-  fetchMock.disableNetConnect();
-  fetchMock.get('https://github.com').intercept({ path: '/login/oauth/access_token', method: 'POST' })
-    .reply(200, { access_token: 'fake-github-token' }, { headers: { 'content-type': 'application/json' } });
-  fetchMock.get('https://api.github.com').intercept({ path: '/user', method: 'GET' })
-    .reply(200, { id: 275953771 }, { headers: { 'content-type': 'application/json' } });
+  const exchanges = [];
+  // 本地处理全部出站请求，记录 GitHub 表单供断言，不访问真实网络。
+  const outboundService = async request => {
+    if (request.url === 'https://github.com/login/oauth/access_token' && request.method === 'POST') {
+      exchanges.push(Object.fromEntries(new URLSearchParams(await request.text())));
+      return Response.json({ access_token: 'fake-github-token' });
+    }
+    if (request.url === 'https://api.github.com/user' && request.headers.get('Authorization') === 'Bearer fake-github-token') {
+      return Response.json({ id: 275953771 });
+    }
+    return new Response('Unexpected outbound request', { status: 502 });
+  };
   const runtimeOptions = {
     modules: true, script: outputFiles[0].text, compatibilityDate: '2026-04-30',
     compatibilityFlags: ['nodejs_compat', 'global_fetch_strictly_public'],
-    d1Databases: ['DB'], kvNamespaces: ['OAUTH_KV'], fetchMock,
-    bindings: { PUBLIC_BASE_URL: base, FRONTEND_ORIGIN: 'https://ningle-42411164.github.io',
+    d1Databases: ['DB'], kvNamespaces: ['OAUTH_KV'], outboundService,
+    bindings: { PUBLIC_BASE_URL: base, FRONTEND_ORIGIN: pagesOrigin, FRONTEND_ORIGINS: ` https://other.example.test, ${previewOrigin} `,
       OWNER_GITHUB_ID: '275953771', GITHUB_CLIENT_ID: 'fake-client', GITHUB_CLIENT_SECRET: 'fake-secret' },
   };
-  const mf = new Miniflare({ ...runtimeOptions, bindings: { ...runtimeOptions.bindings, BOT_API_TOKEN: botToken } });
+  const mf = new Miniflare({ ...runtimeOptions, bindings: { ...runtimeOptions.bindings, BOT_API_TOKEN: botToken,
+    WEB_GITHUB_CLIENT_ID: 'fake-web-client', WEB_GITHUB_CLIENT_SECRET: 'fake-web-secret' } });
   t.after(() => mf.dispose());
   const call = (path, init = {}) => mf.dispatchFetch(`${base}${path}`, { redirect: 'manual', ...init });
   const botCall = (path, init = {}) => mf.dispatchFetch(`${botBase}${path}`, { redirect: 'manual', ...init });
@@ -118,6 +128,8 @@ test('本地 workerd：OAuth授权码+PKCE、未认证拦截及真实D1读写完
   assert.equal(approval.status, 302, await approval.clone().text());
   const githubUrl = new URL(approval.headers.get('location'));
   assert.equal(githubUrl.origin, 'https://github.com');
+  assert.equal(githubUrl.searchParams.get('client_id'), 'fake-client');
+  assert.equal(githubUrl.searchParams.get('redirect_uri'), `${base}/auth/github/callback`);
   assert.equal(githubUrl.searchParams.get('scope'), 'read:user');
   const callbackPath = `/auth/github/callback?${new URLSearchParams({ state: githubUrl.searchParams.get('state'), code: 'fake-github-code' })}`;
   const missingUpstreamBinding = await call(callbackPath);
@@ -209,5 +221,96 @@ test('本地 workerd：OAuth授权码+PKCE、未认证拦截及真实D1读写完
   const reusedCallback = await call(callbackPath, { headers: { Cookie: cookies(approval) } });
   assert.equal(reusedCallback.status, 400);
   assert.equal((await reusedCallback.json()).diagnostic.category, 'transaction_expired_or_used');
-  fetchMock.assertNoPendingInterceptors();
+
+  await t.test('自定义域名：网页 PKCE 登录、续期、同步和退出与原 MCP、Bot 隔离', async () => {
+    for (const origin of [webOrigin, pagesOrigin, previewOrigin, 'https://other.example.test']) {
+      const preflight = await botCall('/api/sync/batch', { method: 'OPTIONS', headers: { Origin: origin } });
+      assert.equal(preflight.status, 204);
+      assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), origin);
+      assert.match(preflight.headers.get('Access-Control-Allow-Headers'), /Authorization/);
+    }
+    for (const origin of ['https://evil.test', 'null', 'https://chatgpt.com']) {
+      const rejected = await botCall('/api/items', { headers: { Origin: origin } });
+      assert.equal(rejected.status, 403);
+      assert.equal(rejected.headers.get('Access-Control-Allow-Origin'), null);
+    }
+    assert.equal((await botCall('/api/items', { headers: { ...botAuth, Origin: webOrigin } })).status, 403);
+
+    const scope = 'workbench:read workbench:write offline_access';
+    const webConfig = { issuer: botBase, redirectUri: `${webOrigin}/`, scope };
+    const unconfiguredClient = createOAuthClient(webConfig, (url, init) => botDisabled.dispatchFetch(url, init));
+    const unconfiguredId = await unconfiguredClient.register();
+    const unconfiguredUrl = await unconfiguredClient.authorize(unconfiguredId, 'unconfigured-state', verifier);
+    const unconfigured = await botDisabled.dispatchFetch(unconfiguredUrl);
+    assert.equal(unconfigured.status, 503);
+    assert.equal((await unconfigured.json()).code, 'WEB_LOGIN_NOT_CONFIGURED');
+    assert.equal((await botDisabled.dispatchFetch(`${base}/.well-known/oauth-authorization-server`)).status, 200);
+
+    const webFetcher = (url, init) => {
+      const headers = new Headers(init.headers);
+      headers.set('Origin', webOrigin);
+      return mf.dispatchFetch(url, { ...init, headers });
+    };
+    const webClient = createOAuthClient(webConfig, webFetcher);
+    const webClientId = await webClient.register();
+    const webAuthorizeUrl = await webClient.authorize(webClientId, 'web-state', verifier);
+    const webConsent = await mf.dispatchFetch(webAuthorizeUrl);
+    assert.equal(webConsent.status, 200, await webConsent.clone().text());
+    const webHandle = /name="handle" value="([^"]+)"/.exec(await webConsent.text())[1];
+    const webApproval = await botCall('/authorize/decision', { method: 'POST', headers: {
+      Origin: botBase, Cookie: cookies(webConsent), 'Content-Type': 'application/x-www-form-urlencoded',
+    }, body: new URLSearchParams({ handle: webHandle, decision: 'allow' }).toString() });
+    assert.equal(webApproval.status, 302, await webApproval.clone().text());
+    const github = new URL(webApproval.headers.get('Location'));
+    assert.equal(github.searchParams.get('client_id'), 'fake-web-client');
+    assert.equal(github.searchParams.get('redirect_uri'), `${botBase}/auth/github/callback`);
+    const returned = await botCall(`/auth/github/callback?${new URLSearchParams({
+      state: github.searchParams.get('state'), code: 'fake-web-github-code',
+    })}`, { headers: { Cookie: cookies(webApproval) } });
+    assert.equal(returned.status, 302, await returned.clone().text());
+    const webLocation = new URL(returned.headers.get('Location'));
+    assert.equal(webLocation.origin, webOrigin);
+    assert.equal(webLocation.searchParams.get('iss'), botBase);
+    const issued = await webClient.exchange(webClientId, webLocation.href, 'web-state', verifier);
+    const refreshed = await webClient.refresh(webClientId, issued.refresh_token);
+    const webHeaders = { Authorization: `Bearer ${refreshed.access_token}`, Origin: webOrigin, 'Content-Type': 'application/json' };
+
+    const newItem = createTodo('自定义域名同步夹具', false);
+    const write = await botCall(`/api/sync/items/${newItem.id}`, { method: 'PUT', headers: webHeaders,
+      body: JSON.stringify({ requestId: 'web-runtime-sync', expectedVersion: 0, item: newItem }) });
+    assert.equal(write.status, 200, await write.clone().text());
+    assert.equal(write.headers.get('Access-Control-Allow-Origin'), webOrigin);
+    const changes = await botCall('/api/changes?since=0', { headers: webHeaders });
+    assert.equal(changes.status, 200);
+    assert.equal((await changes.json()).changes.at(-1).record.item.id, newItem.id);
+    assert.equal((await botCall(`/api/items/${newItem.id}`, { headers: botAuth })).status, 200);
+    assert.equal((await call(`/api/items/${newItem.id}`, { headers: auth })).status, 200);
+    assert.equal((await call('/api/items', { headers: webHeaders })).status, 401);
+    assert.equal((await botCall('/mcp', { headers: webHeaders })).status, 403);
+    await webClient.revoke(webClientId, refreshed.refresh_token);
+    await assert.rejects(webClient.refresh(webClientId, refreshed.refresh_token), { error: 'invalid_grant' });
+
+    const oldRenewal = await call('/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', client_id: registered.client_id,
+        refresh_token: tokens.refresh_token, resource: base }).toString() });
+    assert.equal(oldRenewal.status, 200, await oldRenewal.clone().text());
+    const renewed = await oldRenewal.json();
+    const oldPing = await call('/mcp', { method: 'POST', headers: { ...mcpHeaders, Authorization: `Bearer ${renewed.access_token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'ping', arguments: {} } }) });
+    assert.equal(oldPing.status, 200);
+    assert.match((await oldPing.json()).result.content[0].text, /ping OK/);
+
+    const pagesClient = createOAuthClient({ ...webConfig, redirectUri: `${pagesOrigin}/personal-workbench/` }, (url, init) => {
+      const headers = new Headers(init.headers);
+      headers.set('Origin', pagesOrigin);
+      return mf.dispatchFetch(url, { ...init, headers });
+    });
+    const pagesClientId = await pagesClient.register();
+    const pagesAuthorize = await pagesClient.authorize(pagesClientId, 'pages-state', verifier);
+    assert.equal((await mf.dispatchFetch(pagesAuthorize)).status, 200);
+  });
+  assert.deepEqual(exchanges, [
+    { client_id: 'fake-client', client_secret: 'fake-secret', code: 'fake-github-code', redirect_uri: `${base}/auth/github/callback` },
+    { client_id: 'fake-web-client', client_secret: 'fake-web-secret', code: 'fake-web-github-code', redirect_uri: `${botBase}/auth/github/callback` },
+  ]);
 });

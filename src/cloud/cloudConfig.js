@@ -1,7 +1,10 @@
 // 只有公开地址和可申请的权限；GitHub Client ID/secret 继续只存在于 Worker secrets。
+export const LEGACY_ISSUER = 'https://personal-workbench-api-test.personal-workbench-ningle-test.workers.dev';
+const frontendOrigin = globalThis.location?.origin ?? 'https://ningle-42411164.github.io';
+
 export const CLOUD_CONFIG = Object.freeze({
-  issuer: 'https://personal-workbench-api-test.personal-workbench-ningle-test.workers.dev',
-  redirectUri: 'https://ningle-42411164.github.io/personal-workbench/',
+  issuer: new URL(import.meta.env?.VITE_WORKBENCH_API_URL || 'https://api.ningle.app').origin,
+  redirectUri: new URL(import.meta.env?.BASE_URL ?? '/personal-workbench/', frontendOrigin).href,
   scope: 'workbench:read offline_access',
   writeScope: 'workbench:read workbench:write offline_access',
   accessTokenSeconds: 3600,

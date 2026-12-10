@@ -36,6 +36,8 @@
 
 含云产物 dist/ 部署在 /personal-workbench/；脱机产物 dist/offline/ 部署在 /personal-workbench-offline/。本地可执行 node scripts/serve.mjs dist 5181，在 localhost 访问相应入口。静态网页包按 DEPLOY.txt 部署；这是网页，不是 Windows 安装包，不保证双击 HTML 可完整使用。PWA 要求 HTTPS 或 localhost，首次联网等待缓存完成后再离线，更新通过应用提示接受。
 
+Cloudflare Pages 的根路径含云版使用 `npm run build:pages`，产物位于 `dist/pages`。该构建与 GitHub Pages 备份入口共用默认 API `https://api.ningle.app`。部署、验收与回滚步骤见[自定义域名上线清单](docs/custom-domain-deployment.md)。
+
 含云版服务端需兼容 services/workbench-api 的严格字段和接口，并配置 Worker、OAuth 回调及所有者身份。它不是供普通朋友直接登录的多人云服务。真实部署配置不随专用源码包分发；请参考公开示例重新配置。
 
 ## 本机成就与庆祝

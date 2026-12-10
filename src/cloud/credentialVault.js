@@ -1,11 +1,12 @@
-import { CloudError } from './cloudConfig.js';
+import { CloudError, LEGACY_ISSUER } from './cloudConfig.js';
 
 const DB_NAME = 'personal-workbench.cloud-auth.v1';
 const STORE = 'credentials';
 
 // 独立 IndexedDB 保存加密的续期凭据；不会访问本机事项和动画偏好的 LocalStorage。
 // 非导出密钥能减少静态明文暴露，但不能防御同源恶意脚本，不能把它称作 HttpOnly。
-export function createCredentialVault({ indexedDB = globalThis.indexedDB, cryptography = globalThis.crypto, name = DB_NAME } = {}) {
+export function createCredentialVault({ indexedDB = globalThis.indexedDB, cryptography = globalThis.crypto, issuer = LEGACY_ISSUER,
+  name = issuer === LEGACY_ISSUER ? DB_NAME : `${DB_NAME}:${issuer}` } = {}) {
   let opening;
   async function open() {
     if (!indexedDB || !cryptography?.subtle) throw new CloudError('storage', '浏览器不支持安全保存连接；本机功能仍可使用。');
