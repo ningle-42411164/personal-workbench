@@ -459,6 +459,7 @@ class WorkbenchTests(unittest.TestCase):
         owner = self.cfg.feishu_owner_open_id
         first = self.bot.state.job_recommendations(owner)
         self.assertEqual(len(first["last_batch"]["jobs"]), 8)
+        self.assertEqual(first["last_batch"]["mode"], "recommend")
         self.bot._handle_text("group", "group", "选 1 3", False, "group")
         self.assertFalse(self.bot.state.job_recommendations(owner)["saved"])
         self.bot._handle_text("dm", "p2p", "我保留第 1 号和第 3 号", True, "keep")
@@ -476,7 +477,10 @@ class WorkbenchTests(unittest.TestCase):
         self.assertEqual(len(completed["shown_history"]), 10)
         self.bot._manual_find("dm", "成都 产品", True)
         self.assertIn("https://jobs.example.test/job-00", self.bot.api.send_text.call_args.args[1])
-        self.assertEqual(self.bot.state.job_recommendations(owner), completed)
+        searched = self.bot.state.job_recommendations(owner)
+        self.assertEqual(searched.pop("last_batch")["mode"], "search")
+        completed.pop("last_batch")
+        self.assertEqual(searched, completed)
 
     def test_due_dismissal_details_expire_without_recommending_same_id(self):
         self._job_feed([job("old-id"), job("new-id")], {name: detail("实习至少3个月") for name in ("old-id", "new-id")})
@@ -640,6 +644,121 @@ class WorkbenchTests(unittest.TestCase):
         self._mock_natural_reply(tool("job_action", action="feedback_keep", numbers=[1, 3]))
         self.bot._handle_text("dm", "p2p", "字节和美团那两个我要了", True, "companies")
         self.assertEqual(set(self.bot.state.job_recommendations(owner)["saved"]), {"job-1", "job-3"})
+
+    def test_concatenated_feedback_is_deterministic_in_legacy_batches(self):
+        companies = tuple(f"公司{number}" for number in range(1, 7))
+        for command in ("选235", "235待投", "2 3 5 待投", "选2235"):
+            with self.subTest(command=command):
+                self.bot.state.save_job_recommendations({})
+                owner, _ = self._recommendation_state(companies)
+                self._mock_natural_reply(tool("job_action", action="feedback_keep", numbers=[2]))
+                self.bot._handle_text("dm", "p2p", command, True, "keep")
+                final = self.bot.state.job_recommendations(owner)
+                self.assertEqual(set(final["saved"]), {"job-2", "job-3", "job-5"})
+                self.assertEqual(set(final["dismissed"]), {"job-1", "job-4", "job-6"})
+                self.bot.deepseek.chat.assert_not_called()
+        self.bot.state.save_job_recommendations({})
+        owner, initial = self._recommendation_state(companies)
+        self.bot._handle_text("dm", "p2p", "选230", True, "invalid")
+        self.assertEqual(self.bot.state.job_recommendations(owner), initial)
+
+    def test_existing_two_digit_number_takes_priority_in_both_paths(self):
+        companies = tuple(f"公司{number}" for number in range(1, 11))
+        for command, tool_reply in (("选10", None), ("麻烦把第10号留在待投里", [10])):
+            with self.subTest(command=command):
+                self.bot.state.save_job_recommendations({})
+                owner, _ = self._recommendation_state(companies)
+                self._mock_natural_reply(tool("job_action", action="feedback_keep", numbers=tool_reply))
+                self.bot._handle_text("dm", "p2p", command, True, "keep")
+                self.assertEqual(set(self.bot.state.job_recommendations(owner)["saved"]), {"job-10"})
+
+    def test_saved_name_can_complete_unique_company_alias_but_cannot_guess(self):
+        for companies, returned_name, remaining, reply_text in (
+            (("字节跳动", "美团"), "字节跳动", {"job-2"}, "已移除"),
+            (("字节跳动", "字节跳动"), "字节跳动", {"job-1", "job-2"}, "多个岗位"),
+            (("字节跳动", "美团"), "美团", {"job-1", "job-2"}, "请明确"),
+        ):
+            with self.subTest(companies=companies, returned_name=returned_name):
+                self.bot.state.save_job_recommendations({})
+                owner, _ = self._recommendation_state(companies)
+                self.bot._review_job_batch("dm", ["1", "2"], "seed")
+                self._mock_natural_reply(tool("job_action", action="saved_remove", name=returned_name))
+                self.bot._handle_text("dm", "p2p", "把字节那个从待投里去掉", True, "erase")
+                self.assertEqual(set(self.bot.state.job_recommendations(owner)["saved"]), remaining)
+                self.assertIn(reply_text, self.bot.api.send_text.call_args.args[1])
+
+    def test_search_results_accept_direct_and_natural_feedback_without_dismissal(self):
+        entries = [job(f"search-{number}") for number in range(1, 8)]
+        self._job_feed(entries, {item["id"]: detail("全职实习") for item in entries})
+        owner = self.cfg.feishu_owner_open_id
+        for command, tool_reply in (("235待投", None), ("选 2 3 5", None),
+                                    ("请把235这几个都放进待投，其他先别动", [2, 3, 5])):
+            with self.subTest(command=command):
+                initial = {
+                    "owner": owner, "last_batch": {}, "saved": {}, "dismissed": {"previous": 1.0},
+                    "shown_history": ["previous"],
+                }
+                self.bot.state.save_job_recommendations(initial)
+                self._mock_natural_reply(tool("job_action", action="feedback_keep", numbers=tool_reply))
+                self.bot._manual_find("dm", "成都 产品", True)
+                published = self.bot.state.job_recommendations(owner)
+                self.assertEqual(published["last_batch"]["mode"], "search")
+                self.assertEqual(published["shown_history"], initial["shown_history"])
+                self.assertEqual(published["dismissed"], initial["dismissed"])
+                self.assertFalse(published["saved"])
+                self.assertIn("私聊反馈：选 1 3 加入待投｜/待投", self.bot.api.send_text.call_args.args[1])
+                expected = {published["last_batch"]["jobs"][index]["id"] for index in ("2", "3", "5")}
+                self.bot._handle_text("dm", "p2p", command, True, "keep")
+                final = self.bot.state.job_recommendations(owner)
+                self.assertEqual(set(final["saved"]), expected)
+                self.assertEqual(final["dismissed"], initial["dismissed"])
+                self.assertEqual(final["shown_history"], initial["shown_history"])
+                self.assertIn("已将 3 个岗位加入 /待投（本次为临时搜索结果，未剔除其余岗位）",
+                              self.bot.api.send_text.call_args.args[1])
+
+    def test_swap_from_search_batch_does_not_dismiss_temporary_jobs(self):
+        self._job_feed([job("search-1")], {"search-1": detail("全职实习")})
+        owner = self.cfg.feishu_owner_open_id
+        self.bot._manual_find("dm", "成都 产品", True)
+        self.assertEqual(self.bot.state.job_recommendations(owner)["last_batch"]["mode"], "search")
+        self._job_feed([job("recommend-1")], {"recommend-1": detail("全职实习")})
+        with patch.object(self.bot.executor, "submit", side_effect=lambda fn, *a, **k: fn(*a, **k)):
+            self.bot._handle_text("dm", "p2p", "换一批", True, "swap")
+        final = self.bot.state.job_recommendations(owner)
+        self.assertEqual(final["last_batch"]["mode"], "recommend")
+        self.assertFalse(final["dismissed"])
+        self.assertEqual(final["shown_history"], ["recommend-1"])
+
+    def test_failed_or_non_owner_temporary_search_does_not_register_results(self):
+        self._job_feed([job("search")], {"search": detail("全职实习")})
+        owner, before = self._recommendation_state()
+        self.bot._manual_find("group", "成都 产品", False)
+        self.assertEqual(self.bot.state.job_recommendations(owner), before)
+        self.assertNotIn("私聊反馈", self.bot.api.send_text.call_args.args[1])
+        self.bot.api.send_text.return_value = False
+        self.bot._manual_find("dm", "成都 产品", True)
+        after = self.bot.state.job_recommendations(owner)
+        self.assertFalse(after["last_batch"])
+        self.assertEqual(after["shown_history"], before["shown_history"])
+
+    def test_natural_local_only_request_uses_temporary_remote_fallback(self):
+        saved = JobSearchProfile(cities=("杭州",), include_remote=True).stored()
+        self.bot.state.set_job_search(None, saved)
+        self._job_feed([job("local")], {"local": detail("全职实习")})
+        with patch.object(self.bot.executor, "submit", side_effect=lambda fn, *a, **k: fn(*a, **k)) as submit:
+            for phrase in ("base 锁死成都，半月内新岗位", "这次找成都岗，只要线下", "找成都岗，不要远程"):
+                with self.subTest(phrase=phrase):
+                    self.bot.jobradar.search.reset_mock()
+                    self._mock_natural_reply(tool("job_action", action="find", cities=["成都"], max_age_days=15))
+                    self.bot._handle_text("dm", "p2p", phrase, True, "local")
+                    self.assertFalse(submit.call_args.kwargs["overrides"]["include_remote"])
+                    self.assertEqual(self.bot.jobradar.search.call_count, 1)
+                    self.assertNotIn("--text", self.bot.jobradar.search.call_args.args[0])
+                    self.assertIn("兼容远程：否", self.bot.api.send_text.call_args.args[1])
+                    self.assertEqual(self.bot.state.get_job_search(), saved)
+            self._mock_natural_reply(tool("job_action", action="find", cities=["成都"], include_remote=True))
+            self.bot._handle_text("dm", "p2p", "只看成都，不过远程也可以", True, "explicit")
+            self.assertTrue(submit.call_args.kwargs["overrides"]["include_remote"])
 
     def test_ambiguous_company_and_changed_batch_are_rejected(self):
         owner, state = self._recommendation_state(("字节跳动", "字节跳动"))

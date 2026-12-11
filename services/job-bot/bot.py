@@ -50,7 +50,7 @@ from dotenv import load_dotenv
 from lark_oapi.api.im.v1 import CreateMessageRequest, CreateMessageRequestBody
 from openai import OpenAI
 
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 DEEPSEEK_MODEL = "deepseek-flash"
 BASE_DIR = Path(__file__).resolve().parent
 LOGGER = logging.getLogger("job-bot")
@@ -1384,6 +1384,11 @@ def validated_profile(values: dict) -> JobSearchProfile:
     return JobSearchProfile(**fields)
 
 
+REMOTE_FILTER_DESCRIPTION = (
+    "是否同时召回远程岗位。用户说锁死某城市、只看某城市、限定某城市、只要线下或不要远程时，必须传 false。"
+)
+
+
 JOB_SEARCH_TOOL = {
     "type": "function",
     "function": {
@@ -1409,7 +1414,7 @@ JOB_SEARCH_TOOL = {
                 "min_daily_pay": {"type": "integer", "description": "日薪门槛（元/天），0取消门槛"},
                 "education": {"type": "string", "enum": ["大专", "本科", "硕士", "博士", ""]},
                 "major": {"type": "string", "description": "专业要求，空字符串代表不限"},
-                "include_remote": {"type": "boolean", "description": "是否同时推荐远程岗位"},
+                "include_remote": {"type": "boolean", "description": REMOTE_FILTER_DESCRIPTION},
                 "exclude_frontline": {"type": "boolean", "description": "是否默认排除门店、销售、客服、地推等无关职位"},
             },
             "required": ["action"],
@@ -1428,7 +1433,7 @@ JOB_FIND_FIELDS = {
     "job_type": {"type": "string", "enum": ["intern", "campus", "social"]},
     "min_daily_pay": {"type": "integer"},
     "max_age_days": {"type": "integer"},
-    "include_remote": {"type": "boolean"},
+    "include_remote": {"type": "boolean", "description": REMOTE_FILTER_DESCRIPTION},
     "min_months": {"type": "integer"},
     "min_days_per_week": {"type": "integer"},
 }
@@ -1494,13 +1499,25 @@ def routing_job_summary(rows: dict) -> list[dict]:
              "title": routing_job_label(item["title"])} for number, item in visible]
 
 
+def expand_job_numbers(numbers: list[str], valid_numbers) -> list[str]:
+    expanded = []
+    for number in numbers:
+        if (number not in valid_numbers and len(number) > 1 and re.fullmatch(r"[0-9]+", number)
+                and all(digit in valid_numbers for digit in number)):
+            expanded.extend(number)
+        else:
+            expanded.append(number)
+    return list(dict.fromkeys(expanded))
+
+
 def resolve_job_targets(rows: dict, numbers, names, *, limit: int, request: str) -> list[str]:
     if (not isinstance(numbers, list) or not isinstance(names, list) or len(numbers) + len(names) > limit * 2
             or any(type(number) is not int or number <= 0 for number in numbers)
             or any(not isinstance(name, str) or not 1 <= len(name.strip()) <= 100 for name in names)):
         raise WorkbenchError("请明确你要操作的岗位编号或名称。")
     spoken = unicodedata.normalize("NFKC", request).casefold()
-    mentioned = set(re.findall(r"[0-9]+", spoken))
+    mentioned = set(expand_job_numbers(re.findall(r"[0-9]+", spoken), rows))
+    requested = expand_job_numbers([str(number) for number in numbers], rows)
     labels = {
         number: tuple(unicodedata.normalize("NFKC", routing_job_label(item[field])).casefold()
                       for field in ("company", "title"))
@@ -1530,22 +1547,29 @@ def resolve_job_targets(rows: dict, numbers, names, *, limit: int, request: str)
         mentioned.add(ordered[0])
     for name in names:
         key = unicodedata.normalize("NFKC", name).strip().casefold()
-        if key not in spoken:
-            raise WorkbenchError("请明确你说的岗位名称或编号。")
         if ordered and key in {"第一个", "第一条", "首个", "最后一个", "最后一条", "末尾那个"}:
             matches = [ordered[-1] if key in {"最后一个", "最后一条", "末尾那个"} else ordered[0]]
         else:
             matches = [number for number, texts in labels.items() if key in texts]
-            if not matches:
+            if not matches and key in spoken:
                 matches = [number for number, texts in labels.items() if any(key in text for text in texts)]
+        if key not in spoken:
+            aliases = [alias for alias in references if key.startswith(alias) and alias in spoken]
+            if not aliases:
+                raise WorkbenchError("请明确你说的岗位名称或编号。")
+            alias_matches = references[max(aliases, key=len)]
+            if len(alias_matches) > 1:
+                raise WorkbenchError(f"有多个岗位符合这个名称（编号 {'、'.join(sorted(alias_matches, key=int))}），请明确要哪一个。")
+            if len(matches) != 1 or matches[0] not in alias_matches:
+                raise WorkbenchError("请明确你说的岗位名称或编号。")
         if not matches:
             raise WorkbenchError("没有找到对应岗位，请确认名称或发送准确的编号。")
         if len(matches) != 1:
             raise WorkbenchError(f"有多个岗位符合这个名称（编号 {'、'.join(matches)}），请明确要哪一个。")
         selected.append(matches[0])
-    if any(str(number) not in mentioned and str(number) not in selected for number in numbers):
+    if any(number not in mentioned and number not in selected for number in requested):
         raise WorkbenchError("没有明确对应的岗位编号，请说出公司名、岗位名或编号。")
-    selected = list(dict.fromkeys([*(str(number) for number in numbers), *selected]))
+    selected = list(dict.fromkeys([*requested, *selected]))
     if not selected or len(selected) > limit or any(number not in rows for number in selected):
         raise WorkbenchError("请确认当前清单中的岗位编号或名称。")
     return selected
@@ -1581,6 +1605,10 @@ CITY_NAMES = (
     "重庆", "天津", "长沙", "合肥", "厦门", "郑州", "济南", "青岛", "大连", "沈阳",
     "哈尔滨", "长春", "福州", "南昌", "昆明", "贵阳", "南宁", "海口", "太原", "石家庄",
     "兰州", "银川", "西宁", "乌鲁木齐", "呼和浩特", "无锡", "宁波", "东莞", "佛山", "珠海",
+)
+LOCAL_ONLY_REQUEST = re.compile(
+    rf"(?:锁死|只看|只要|仅限|限定).{{0,6}}(?:{'|'.join(CITY_NAMES)}|本地|线下)"
+    r"|(?:不要|不看|不接受|排除|别推|不考虑|不含)\s*远程"
 )
 
 
@@ -2103,7 +2131,7 @@ class JobBot:
             chats = self.state.chat_ids()
             default = self._default_job_search()
             if owner_chat:
-                self._publish_recommendations(owner_chat, self.build_digest, morning=True)
+                self._publish_job_batch(owner_chat, self.build_digest, morning=True)
             others = [chat for chat in chats if chat != owner_chat]
             if others:
                 generic = self.build_digest(default, refresh=not owner_chat)
@@ -2375,7 +2403,7 @@ class JobBot:
             return
         try:
             if owner:
-                self._publish_recommendations(chat_id, self.build_digest, include_workbench=True)
+                self._publish_job_batch(chat_id, self.build_digest, include_workbench=True)
             else:
                 self._reply(chat_id, self.build_digest(self._default_job_search()))
             self.state.set_last_digest_date(datetime.now(self.tz).strftime("%Y-%m-%d"))
@@ -2439,7 +2467,7 @@ class JobBot:
     def _job_report(self, heading: str, profile: JobSearchProfile, today: date, limit: int,
                     detail_limit: int, shown: tuple[int, int], update_note: str = "", *,
                     excluded: frozenset[str] = frozenset(), batch: Optional[list[dict]] = None,
-                    personalize: bool = False) -> str:
+                    personalize: bool = False, batch_mode: str = "recommend") -> str:
         queries = self._search_job_inputs(profile, limit)
         if profile.include_remote and profile.cities:
             queries.append(self._search_job_inputs(replace(profile, cities=(), keywords=()), limit)[0]
@@ -2583,7 +2611,8 @@ class JobBot:
         if len(ranked) > cap:
             lines.append(f"本批精选 {cap} 条，另有 {len(ranked) - cap} 条可继续筛选。")
         if not results:
-            lines.append("今日无新增匹配岗位" if batch is not None else "本次没有可展示的匹配岗位。")
+            lines.append("今日无新增匹配岗位" if batch is not None and batch_mode == "recommend"
+                         else "本次没有可展示的匹配岗位。")
         indexed = list(enumerate(results, 1))
         for label, pending in (("✅ 明确符合", False), ("🟡 高匹配待核实", True)):
             group = [(index, row) for index, row in indexed if bool(row["pending"]) == pending]
@@ -2599,7 +2628,8 @@ class JobBot:
                     lines.append(f"   JD 依据：{'；'.join(s[:55] for s in row['proof'])}。")
                 lines.append(f"   链接：{job_url(job)}")
         if batch:
-            lines.append("私聊反馈：选 1 3｜换一批｜/待投")
+            lines.append("私聊反馈：选 1 3 加入待投｜/待投" if batch_mode == "search"
+                         else "私聊反馈：选 1 3｜换一批｜/待投")
         lines.extend(("", "岗位和链接来自 jobradar 原始记录，投递前请以招聘原文为准。"))
         return "\n".join(lines)
 
@@ -2636,23 +2666,30 @@ class JobBot:
             default = self._job_search_profile(self.state.get_job_search()) if owner else self._default_job_search()
             profile = validated_profile({**default.stored(), **overrides}) if overrides else self._temporary_search(default, conditions)
             today = datetime.now(self.tz).date()
-            if owner and not conditions.strip() and not overrides:
-                self._publish_recommendations(chat_id, lambda **options: self._job_report(
-                    "🔎 找岗推荐", profile, today, self.cfg.job_search_limit, 70, (4, 4), **options,
-                ))
+            if owner:
+                if conditions.strip() or overrides:
+                    self._publish_job_batch(chat_id, lambda **options: self._job_report(
+                        "🔎 找岗结果", profile, today, 30, 30, (5, 5), batch_mode="search", **options,
+                    ), mode="search")
+                else:
+                    self._publish_job_batch(chat_id, lambda **options: self._job_report(
+                        "🔎 找岗推荐", profile, today, self.cfg.job_search_limit, 70, (4, 4), **options,
+                    ))
             else:
-                report = self._job_report("🔎 找岗结果", profile, today, 30, 30, (5, 5), personalize=owner)
+                report = self._job_report("🔎 找岗结果", profile, today, 30, 30, (5, 5))
                 self._reply(chat_id, report)
         except (JobRadarError, WorkbenchError, OSError) as exc:
             LOGGER.warning("找岗失败：%s", short_error(exc))
             self._reply(chat_id, f"检索未完成：{exc}")
 
-    def _publish_recommendations(self, chat_id: str, build, *, morning: bool = False,
-                                 include_workbench: bool = False) -> None:
+    def _publish_job_batch(self, chat_id: str, build, *, mode: str = "recommend", morning: bool = False,
+                           include_workbench: bool = False) -> None:
         with self._recommendation_lock:
             state = self.state.job_recommendations(self.cfg.feishu_owner_open_id)
-            prune_dismissed(state, time.time())
-            excluded = frozenset(state["shown_history"]) | state["dismissed"].keys() | state["saved"].keys()
+            excluded = frozenset()
+            if mode == "recommend":
+                prune_dismissed(state, time.time())
+                excluded = frozenset(state["shown_history"]) | state["dismissed"].keys() | state["saved"].keys()
             batch = []
             report = build(excluded=frozenset(excluded), batch=batch, personalize=True)
             if morning and self.workbench.enabled:
@@ -2670,8 +2707,11 @@ class JobBot:
                     report += "\n\n" + self._workbench_report("morning", datetime.now(self.tz).date())
                 delivered = self._reply(chat_id, report)
             if delivered and batch:
-                state["last_batch"] = {"chat_id": chat_id, "jobs": {str(i): item for i, item in enumerate(batch, 1)}}
-                state["shown_history"] = list(dict.fromkeys(state["shown_history"] + [item["id"] for item in batch]))
+                state["last_batch"] = {
+                    "chat_id": chat_id, "mode": mode, "jobs": {str(i): item for i, item in enumerate(batch, 1)},
+                }
+                if mode == "recommend":
+                    state["shown_history"] = list(dict.fromkeys(state["shown_history"] + [item["id"] for item in batch]))
             if delivered:
                 self.state.save_job_recommendations(state)
 
@@ -2681,6 +2721,8 @@ class JobBot:
         if re.fullmatch(r"(?:这批)?(?:我)?(?:都不要|全不要|全都不要)|(?:帮我|给我|请)?换(?:下一批|一批|批)", text):
             return []
         match = re.fullmatch(r"(?:我想|我|帮我|请)?(?:选择|选|保留|留下)(?:第)?\s*([0-9号第\s、,和及]+)", text)
+        if not match:
+            match = re.fullmatch(r"([0-9][0-9号第\s、,和及]*)\s*待投", text)
         if not match:
             return None
         return list(dict.fromkeys(re.findall(r"[0-9]+", match[1]))) or None
@@ -2696,14 +2738,17 @@ class JobBot:
             if expected_batch is not None and last != expected_batch:
                 raise WorkbenchError("推荐批次已更新，请按当前批次重新选择。")
             jobs = last.get("jobs", {}) if last.get("chat_id") == chat_id else {}
+            is_search = last.get("mode") == "search"
             if not jobs and kept:
-                raise WorkbenchError("当前没有可反馈的推荐，先发 /找岗 获取一批。")
+                raise WorkbenchError("当前没有可选的岗位批次，先发 /找岗 获取一批。")
+            kept = expand_job_numbers(kept, jobs)
             if any(index not in jobs for index in kept):
-                raise WorkbenchError("编号不在最新推荐里，本批未改动。")
+                raise WorkbenchError("编号不在最新批次里，本批未改动。")
             if jobs and not kept and expected_batch is None:
                 self._reply(chat_id, "正在换一批岗位…")
             now = time.time()
-            prune_dismissed(state, now)
+            if not is_search:
+                prune_dismissed(state, now)
             dismissed = 0
             for index, job in jobs.items():
                 identifier = job["id"]
@@ -2711,7 +2756,7 @@ class JobBot:
                     seq = state.get("saved_seq", 0) + 1
                     state["saved_seq"] = seq
                     state["saved"].setdefault(identifier, {**job, "number": seq})
-                else:
+                elif not is_search:
                     state["dismissed"][identifier] = now
                     dismissed += 1
             state["last_batch"] = {}
@@ -2719,7 +2764,10 @@ class JobBot:
                 state["feedback_events"] = (events + [message_id])[-32:]
             self.state.save_job_recommendations(state)
             if kept:
-                self._reply(chat_id, f"已保留 {len(kept)} 个岗位，其余 {dismissed} 个已剔除。发送 /待投 查看。")
+                if is_search:
+                    self._reply(chat_id, f"已将 {len(kept)} 个岗位加入 /待投（本次为临时搜索结果，未剔除其余岗位）。发送 /待投 查看。")
+                else:
+                    self._reply(chat_id, f"已保留 {len(kept)} 个岗位，其余 {dismissed} 个已剔除。发送 /待投 查看。")
             return True
 
     def _change_job_batch(self, chat_id: str, message_id: str, *, expected_batch: Optional[dict] = None) -> None:
@@ -3141,6 +3189,8 @@ class JobBot:
             raise WorkbenchError("请一次说清要执行的找岗、早报、岗位反馈或待投操作。")
         if action == "find":
             overrides = {key: args[key] for key in JOB_FIND_FIELDS if key in args}
+            if "include_remote" not in overrides and LOCAL_ONLY_REQUEST.search(unicodedata.normalize("NFKC", request)):
+                overrides["include_remote"] = False
             if overrides.get("job_type") == "social" and "grad_year" not in overrides:
                 overrides["grad_year"] = None
             if overrides:
@@ -3151,12 +3201,14 @@ class JobBot:
         elif action in ("feedback_keep", "feedback_swap"):
             last = state["last_batch"]
             if action == "feedback_keep":
-                if re.search(r"(?:别|不要|先不)(?:动|删|剔除|处理|管)(?:本批)?(?:其余|其他|剩下)|"
-                             r"(?:其余|其他|剩下)(?:的)?[，,\s]*(?:别|不要|先不)(?:动|删|剔除|处理|管)", request):
+                if last.get("mode") != "search" and re.search(
+                    r"(?:别|不要|先不)(?:动|删|剔除|处理|管)(?:本批)?(?:其余|其他|剩下)|"
+                    r"(?:其余|其他|剩下)(?:的)?[，,\s]*(?:别|不要|先不)(?:动|删|剔除|处理|管)", request,
+                ):
                     raise WorkbenchError("保留所选岗位会剔除本批其余岗位。请先确认是否也要剔除。")
                 rows = last.get("jobs", {}) if last.get("chat_id") == chat_id else {}
                 selected = resolve_job_targets(rows, args.get("numbers", []), args.get("names", []),
-                                               limit=8, request=request)
+                                               limit=len(rows), request=request)
                 self._review_job_batch(chat_id, selected, message_id, expected_batch=last)
             else:
                 self._submit_intent(self._change_job_batch, chat_id, message_id, expected_batch=last)
@@ -3205,11 +3257,13 @@ class JobBot:
             last = state["last_batch"]
             batch = last.get("jobs", {}) if last.get("chat_id") == chat_id else {}
             saved = {str(item["number"]): item for item in state["saved"].values()}
-            summary = json.dumps({"last_batch": routing_job_summary(batch), "saved": routing_job_summary(saved)},
+            summary = json.dumps({"batch_mode": last.get("mode", "recommend") if batch else None,
+                                  "last_batch": routing_job_summary(batch), "saved": routing_job_summary(saved)},
                                  ensure_ascii=False)
             system += (
                 "\njob_action：找岗为 find，仅传明确说出的临时条件，未指定条件时传空。"
-                "更新早报为 digest。保留推荐为 feedback_keep，会剔除同批未选岗位。换一批为 feedback_swap。"
+                "更新早报为 digest。保留岗位为 feedback_keep，推荐批会剔除同批未选项，临时搜索批只加入待投。"
+                "换一批为 feedback_swap。"
                 "查看待投为 saved_list，移除为 saved_remove，转入工作台为 saved_transfer。"
                 "按公司名或岗位名指代时原样传 names/name，由程序核对；明确编号才传 numbers/number。"
                 "「最后一个」等位置可传原话。目标歧义、缺少必需参数或请求有多个动作时先询问，不猜测。\n"
@@ -3220,7 +3274,7 @@ class JobBot:
                 "例如「长期加上杭州」是 add_cities；「排除销售和地推」是 add_exclude_words；"
                 "「改成2028届、至少实习3个月」是 grad_year 和 min_months。"
                 "发布日期范围用 max_age_days，最低日薪用 min_daily_pay，"
-                "允许远程用 include_remote，通勤加分区用 add_preferred_areas 或 remove_preferred_areas。"
+                f"{REMOTE_FILTER_DESCRIPTION} 通勤加分区用 add_preferred_areas 或 remove_preferred_areas。"
                 "单次找岗用 job_action.find；需要替换整个列表时先核对现有条件，不猜测要移除的词。"
                 f"\n可用于解析指代的脱敏岗位摘要：{summary}"
             )
