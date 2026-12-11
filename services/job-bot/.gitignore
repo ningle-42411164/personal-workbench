@@ -1,5 +1,6 @@
 .env
 state.json
+profile.json
 todos.json
 __pycache__/
 *.pyc

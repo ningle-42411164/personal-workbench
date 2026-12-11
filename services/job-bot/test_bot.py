@@ -7,12 +7,14 @@ from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
+from zoneinfo import ZoneInfo
 
 import requests
 
 from bot import (
     Config, DeepSeek, JobBot, JobRadarError, JobSearchProfile, MailAlert, MailMonitor,
-    StateStore, Workbench, WorkbenchError, atomic_write_json, check_internship, mail_target_date,
+    StateStore, Workbench, WorkbenchError, atomic_write_json, check_internship, daily_pay_evidence,
+    explicit_remote, mail_target_date,
 )
 
 
@@ -30,12 +32,14 @@ def tool(**arguments):
 def job(identifier, **fields):
     return {
         "id": identifier, "title": f"产品岗位-{identifier}", "grad_year": 2028, "cities": ["成都"],
+        "publish_at": datetime.now(ZoneInfo("Asia/Shanghai")).date().isoformat(), "degree_min": "本科",
         "url": f"https://jobs.example.test/{identifier}", **fields,
     }
 
 
-def detail(text):
-    return {"found": True, "results": [{"requirements": text}]}
+def detail(text, *, add_requirements=True):
+    suffix = "；计算机科学与技术专业；日薪200元/天" if add_requirements else ""
+    return {"found": True, "results": [{"requirements": text + suffix}]}
 
 
 class WorkbenchTests(unittest.TestCase):
@@ -45,6 +49,7 @@ class WorkbenchTests(unittest.TestCase):
         self.cfg = Config.load()
         self.cfg.state_file = Path(scratch.name) / "state.json"
         self.cfg.todos_file = Path(scratch.name) / "todos.json"
+        self.cfg.job_profile_file = Path(scratch.name) / "profile.json"
         self.cfg.workbench_api_url = "https://api.ningle.app"
         self.cfg.workbench_api_token = "fixture-token"
         self.cfg.feishu_owner_open_id = "fixture-owner"
@@ -273,7 +278,7 @@ class WorkbenchTests(unittest.TestCase):
 
     def test_temporary_find_uses_profile_and_never_changes_saved_conditions(self):
         profile = JobSearchProfile(cities=("成都", "杭州"), keywords=("产品",), exclude_words=("销售",),
-                                   grad_year=2028, min_months=3)
+                                   grad_year=2028, min_months=3, include_remote=False)
         self.bot.state.set_job_search(None, profile.stored())
         self.bot.jobradar.search = Mock(return_value={"results": []})
         self.bot.jobradar.show_many = Mock(return_value={})
@@ -320,7 +325,7 @@ class WorkbenchTests(unittest.TestCase):
         self.bot._manual_find("dm", "", True)
         manual = self.bot.api.send_text.call_args.args[1]
         for report in (digest, manual):
-            confirmed_section, pending_section = report.split("🟡 待核实")
+            confirmed_section, pending_section = report.split("🟡 高匹配待核实")
             self.assertIn("明确符合（1）", confirmed_section)
             self.assertIn("实习时长至少三个月", confirmed_section)
             self.assertIn("每周到岗4-5天", confirmed_section)
@@ -358,6 +363,176 @@ class WorkbenchTests(unittest.TestCase):
         report = self.bot._job_report("fixture", profile, datetime.now(self.bot.tz).date(), 5, 5, (5, 5))
         self.assertIn("1 组查询失败", report)
         self.assertIn("https://jobs.example.test/source", report)
+
+    def _job_feed(self, entries, details):
+        self.bot.jobradar.search = Mock(return_value={"results": entries})
+        self.bot.jobradar.update = Mock()
+        self.bot.jobradar.show_many = Mock(side_effect=lambda ids: {job_id: details[job_id] for job_id in ids if job_id in details})
+
+    def test_freshness_salary_unknown_and_commute_ranking(self):
+        today = datetime.now(self.bot.tz).date()
+        entries = [
+            job("over-30", publish_at=(today - timedelta(days=31)).isoformat(), last_seen=today.isoformat()),
+            job("boundary", publish_at=(today - timedelta(days=30)).isoformat()),
+            job("unknown-date", publish_at=None, first_seen=today.isoformat()),
+            job("future", publish_at=(today + timedelta(days=1)).isoformat()),
+            job("low-pay"), job("no-pay"), job("ordinary"), job("wenjiang"),
+            job("frontline", title="一线门店销售实习生"), job("only-masters", degree_min="硕士"),
+        ]
+        jd = "本科在读，计算机专业；实习至少3个月"
+        details = {
+            row["id"]: detail(jd + ("；工作地点温江" if row["id"] == "wenjiang" else ""), add_requirements=False)
+            for row in entries
+        }
+        for identifier in ("ordinary", "wenjiang", "boundary", "frontline", "only-masters"):
+            details[identifier] = detail(jd + ("；工作地点温江" if identifier == "wenjiang" else ""))
+        details["low-pay"] = detail(jd + "；实习日薪160–179元/天", add_requirements=False)
+        self._job_feed(entries, details)
+        self.bot._manual_find("dm", "", True)
+        report = self.bot.api.send_text.call_args.args[1]
+        clear, pending = report.split("🟡 高匹配待核实")
+        self.assertIn("boundary", clear)
+        self.assertLess(clear.index("wenjiang"), clear.index("ordinary"))
+        self.assertLess(clear.index("ordinary"), clear.index("boundary"))
+        self.assertIn("no-pay", pending)
+        self.assertIn("日薪未标注", pending)
+        for identifier in ("low-pay", "over-30", "future", "unknown-date", "frontline", "only-masters"):
+            self.assertNotIn(f"https://jobs.example.test/{identifier}", report)
+        attempted = self.bot.jobradar.show_many.call_args.args[0]
+        self.assertNotIn("over-30", attempted)
+        self.assertNotIn("unknown-date", attempted)
+
+    def test_salary_needs_daily_rmb_internship_evidence(self):
+        for text, expected in (
+            ("实习日薪 160-179 元/天", "mismatch"), ("180–230元／天", "match"),
+            ("160-220元/天", "unknown"), ("日薪至少180元", "match"), ("最高180元/天", "unknown"),
+            ("餐补200元/天", "unknown"), ("转正后180元/天", "unknown"), ("硕士 250元/天", "unknown"),
+            ("月薪 4000 元；时薪 60 元", "unknown"), ("日薪：-200元/天", "unknown"),
+            ("本科 150元/天；硕士 250元/天", "mismatch"),
+            ("日薪低于180元", "mismatch"), ("150元/天起", "unknown"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(daily_pay_evidence(text, "本科", 180)[0], expected)
+        self.assertEqual(daily_pay_evidence("薪资：180-200/天", "本科", 180, "shixiseng-fixture")[0], "match")
+        self.assertEqual(daily_pay_evidence("薪资：180-200/天", "本科", 180)[0], "unknown")
+
+    def test_remote_recall_rejects_remote_interviews_and_offsite_restrictions(self):
+        remote = job("remote", cities=["北京"])
+        for jd in ("远程面试，随后北京线下办公", "Remote (US only)", "支持远程办公；每周3天到岗", "not remote"):
+            self.assertFalse(explicit_remote(remote, jd))
+        self.assertFalse(explicit_remote(job("monitor", title="远程监控工具开发"), ""))
+        self.assertTrue(explicit_remote(remote, "全国可远程工作"))
+        self.assertTrue(explicit_remote(remote, "全程居家，无需线下到岗"))
+        self._job_feed([remote, job("onsite", cities=["北京"])], {
+            "remote": detail("全程居家；可全职实习"), "onsite": detail("远程面试；可全职实习"),
+        })
+        self.bot._manual_find("dm", "", True)
+        self.assertTrue(any("--text" in call.args[0] and "远程" in call.args[0] for call in self.bot.jobradar.search.call_args_list))
+        report = self.bot.api.send_text.call_args.args[1]
+        self.assertIn("https://jobs.example.test/remote", report)
+        self.assertNotIn("https://jobs.example.test/onsite", report)
+
+    def test_ai_only_selects_grounded_reason_and_falls_back(self):
+        self._job_feed([job("model"), job("fallback")], {
+            "model": detail("实习至少3个月；Python 开发"), "fallback": detail("实习至少3个月；Python 开发"),
+        })
+        self.bot.deepseek.enabled = True
+        self.bot.deepseek.score_jobs = Mock(return_value={
+            "1": {"score": 1000, "reason": "凭空薪资 2000元/天"},
+            "2": {"score": 91, "reason": 0},
+        })
+        self.bot._manual_find("dm", "成都 产品", True)
+        answer = self.bot.api.send_text.call_args.args[1]
+        self.assertIn("97%", answer)
+        self.assertNotIn("1000%", answer)
+        self.assertNotIn("2000元/天", answer)
+        self.assertLess(answer.index("产品岗位-model"), answer.index("产品岗位-fallback"))
+        self.bot.deepseek.score_jobs.side_effect = RuntimeError("fixture")
+        self.bot._manual_find("dm", "成都 产品", True)
+        self.assertIn("产品岗位-fallback", self.bot.api.send_text.call_args.args[1])
+
+    def test_owner_selection_and_swap_only_pull_unshown_jobs(self):
+        entries = [job(f"job-{number:02}") for number in range(10)]
+        self._job_feed(entries, {row["id"]: detail("实习至少3个月") for row in entries})
+        self.bot._manual_find("dm", "", True)
+        owner = self.cfg.feishu_owner_open_id
+        first = self.bot.state.job_recommendations(owner)
+        self.assertEqual(len(first["last_batch"]["jobs"]), 8)
+        self.bot._handle_text("group", "group", "选 1 3", False, "group")
+        self.assertFalse(self.bot.state.job_recommendations(owner)["saved"])
+        self.bot._handle_text("dm", "p2p", "我保留第 1 号和第 3 号", True, "keep")
+        picked = self.bot.state.job_recommendations(owner)
+        expected = {first["last_batch"]["jobs"][i]["id"] for i in ("1", "3")}
+        self.assertEqual(set(picked["saved"]), expected)
+        self.assertEqual(set(picked["dismissed"]), set(first["shown_history"]) - expected)
+        self.bot._change_job_batch("dm", "swap")
+        second = self.bot.state.job_recommendations(owner)
+        self.assertEqual(set(job["id"] for job in second["last_batch"]["jobs"].values()), {"job-08", "job-09"})
+        self.bot._change_job_batch("dm", "swap-again")
+        self.assertIn("今日无新增匹配岗位", self.bot.api.send_text.call_args.args[1])
+        completed = self.bot.state.job_recommendations(owner)
+        self.assertEqual(len(completed["dismissed"]), 8)
+        self.assertEqual(len(completed["shown_history"]), 10)
+        self.bot._manual_find("dm", "成都 产品", True)
+        self.assertIn("https://jobs.example.test/job-00", self.bot.api.send_text.call_args.args[1])
+        self.assertEqual(self.bot.state.job_recommendations(owner), completed)
+
+    def test_due_dismissal_details_expire_without_recommending_same_id(self):
+        self._job_feed([job("old-id"), job("new-id")], {name: detail("实习至少3个月") for name in ("old-id", "new-id")})
+        owner = self.cfg.feishu_owner_open_id
+        state = self.bot.state.job_recommendations(owner)
+        state["dismissed"]["old-id"] = 1.0
+        state["shown_history"].append("old-id")
+        self.bot.state.save_job_recommendations(state)
+        self.bot._manual_find("dm", "", True)
+        state = self.bot.state.job_recommendations(owner)
+        self.assertFalse(state["dismissed"])
+        self.assertEqual([item["id"] for item in state["last_batch"]["jobs"].values()], ["new-id"])
+
+    def test_saved_transfer_needs_confirmation_and_keeps_source_link(self):
+        self._job_feed([job("saved")], {"saved": detail("实习至少3个月")})
+        self.bot._manual_find("dm", "", True)
+        self.bot._handle_text("dm", "p2p", "保留 1", True, "keep")
+        self.bot._handle_text("dm", "p2p", "/待投", True, "view")
+        self.assertIn("https://jobs.example.test/saved", self.bot.api.send_text.call_args.args[1])
+        self.bot.workbench._request = Mock(return_value={})
+        self.bot._handle_text("dm", "p2p", "/待投 转入 1", True, "prepare")
+        self.bot.workbench._request.assert_not_called()
+        code = self.bot._workbench_proposals["dm"][0][:8]
+        self.bot._handle_text("dm", "p2p", f"确认 {code}", True, "confirm")
+        self.bot.workbench._request.assert_called_once()
+        self.assertEqual(self.bot.workbench._request.call_args.args[2]["type"], "todo")
+        self.bot._handle_text("dm", "p2p", "/待投 移除 1", True, "remove")
+        self.assertFalse(self.bot.state.job_recommendations(self.cfg.feishu_owner_open_id)["saved"])
+
+    def test_profile_file_and_confirmed_search_overrides(self):
+        self.cfg.job_profile_file.write_text(json.dumps({"min_daily_pay": 220, "preferred_areas": ["温江"],
+                                                        "skills": ["数据分析"]}), encoding="utf-8")
+        self.assertEqual(self.bot._job_search_profile(None).min_daily_pay, 220)
+        self.bot._propose_job_profile("dm", {"action": "change", "min_daily_pay": 190, "max_age_days": 7,
+                                             "include_remote": False, "add_preferred_areas": ["青羊"]})
+        code = self.bot._workbench_proposals["dm"][0][:8]
+        self.bot._confirm_workbench("dm", code)
+        saved = self.bot._job_search_profile(self.bot.state.get_job_search())
+        self.assertEqual((saved.min_daily_pay, saved.max_age_days, saved.include_remote), (190, 7, False))
+        self.assertEqual(saved.preferred_areas, ("温江", "青羊"))
+        self.bot._handle_text("dm", "p2p", "/找岗条件 日薪 210", True, "shortcut")
+        code = self.bot._workbench_proposals["dm"][0][:8]
+        self.bot._confirm_workbench("dm", code)
+        self.assertEqual(self.bot.state.get_job_search()["min_daily_pay"], 210)
+
+    def test_failed_recommendation_delivery_cannot_leave_old_number_mapping(self):
+        entries = [job("previous")]
+        self._job_feed(entries, {"previous": detail("全职实习"), "next": detail("全职实习")})
+        self.bot._manual_find("dm", "", True)
+        entries.append(job("next"))
+        self.bot.api.send_text.return_value = False
+        self.bot._manual_find("dm", "", True)
+        state = self.bot.state.job_recommendations(self.cfg.feishu_owner_open_id)
+        self.assertEqual(state["shown_history"], ["previous"])
+        self.assertFalse(state["last_batch"])
+        with self.assertRaisesRegex(WorkbenchError, "当前没有"):
+            self.bot._review_job_batch("dm", ["1"], "stale")
 
 
 def fixture_mail(subject, plain, html=None):

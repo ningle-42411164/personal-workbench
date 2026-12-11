@@ -1,0 +1,9 @@
+{
+  "grad_year": 2028,
+  "education": "本科",
+  "major": "计算机科学与技术",
+  "skills": ["AI Agent", "云服务部署", "数据分析", "工程落地"],
+  "cities": ["成都"],
+  "preferred_areas": ["温江", "高新西区", "青羊", "地铁4号线", "远程"],
+  "min_daily_pay": 180
+}
