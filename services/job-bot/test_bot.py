@@ -1,8 +1,9 @@
 import json
+import re
 import tempfile
 import unittest
 import uuid
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ import requests
 from bot import (
     Config, DeepSeek, JobBot, JobRadarError, JobSearchProfile, MailAlert, MailMonitor,
     StateStore, Workbench, WorkbenchError, atomic_write_json, check_internship, daily_pay_evidence,
-    explicit_remote, mail_target_date,
+    explicit_remote, mail_backfill_day, mail_target_date, qualification_evidence,
 )
 
 
@@ -25,8 +26,8 @@ def record(kind, title, **fields):
     }
 
 
-def tool(**arguments):
-    return [SimpleNamespace(function=SimpleNamespace(name="workbench", arguments=json.dumps(arguments)))]
+def tool(tool_name="workbench", **arguments):
+    return [SimpleNamespace(function=SimpleNamespace(name=tool_name, arguments=json.dumps(arguments)))]
 
 
 def job(identifier, **fields):
@@ -533,6 +534,222 @@ class WorkbenchTests(unittest.TestCase):
         self.assertFalse(state["last_batch"])
         with self.assertRaisesRegex(WorkbenchError, "当前没有"):
             self.bot._review_job_batch("dm", ["1"], "stale")
+
+    def _mock_natural_reply(self, value):
+        self.bot.deepseek.enabled = True
+        self.bot.deepseek.chat = Mock(return_value=value)
+
+    def _recommendation_state(self, companies=("字节跳动", "联想", "美团", "腾讯")):
+        owner = self.cfg.feishu_owner_open_id
+        state = self.bot.state.job_recommendations(owner)
+        jobs = {
+            str(index): {"id": f"job-{index}", "company": company, "title": f"岗位-{index}",
+                         "url": f"https://jobs.example.test/{index}"}
+            for index, company in enumerate(companies, 1)
+        }
+        state["last_batch"] = {"chat_id": "dm", "jobs": jobs}
+        state["shown_history"] = [job["id"] for job in jobs.values()]
+        self.bot.state.save_job_recommendations(state)
+        return owner, state
+
+    def test_natural_find_temporarily_overrides_filters_and_keeps_saved_profile(self):
+        saved = JobSearchProfile(cities=("成都",), keywords=("产品",), grad_year=2028, min_daily_pay=180).stored()
+        self.bot.state.set_job_search(None, saved)
+        self._job_feed([], {})
+        self._mock_natural_reply(tool("job_action", action="find", cities=["杭州"], keywords=["测试"],
+                                      exclude_words=["销售"], grad_year=2027, job_type="intern",
+                                      min_daily_pay=220, max_age_days=7, include_remote=False))
+        with patch.object(self.bot.executor, "submit", side_effect=lambda fn, *a, **k: fn(*a, **k)) as submit:
+            self.bot._handle_text("dm", "p2p", "这次想找杭州近七天的测试实习，2027届，日薪220以上", True, "find")
+            self.assertEqual(submit.call_args.args[0], self.bot._manual_find)
+        args = self.bot.jobradar.search.call_args.args[0]
+        for flag, expected in (("--city", "杭州"), ("--keyword", "测试"), ("--grad-year", "2027")):
+            self.assertEqual(args[args.index(flag) + 1], expected)
+        messages = [call.args[1] for call in self.bot.api.send_text.call_args_list]
+        self.assertEqual(messages[0], "正在处理…")
+        self.assertIn("近 7 天｜日薪门槛：220", messages[-1])
+        self.assertIn("排除词：销售", messages[-1])
+        self.assertEqual(self.bot.state.get_job_search(), saved)
+        self.assertFalse(self.bot.state.job_recommendations(self.cfg.feishu_owner_open_id)["last_batch"])
+
+    def test_natural_find_without_filters_pushes_recommendation_batch(self):
+        self._job_feed([job("match")], {"match": detail("全职实习")})
+        self._mock_natural_reply(tool("job_action", action="find"))
+        with patch.object(self.bot.executor, "submit", side_effect=lambda fn, *a, **k: fn(*a, **k)):
+            self.bot._handle_text("dm", "p2p", "帮我看看有啥岗位", True, "find")
+        state = self.bot.state.job_recommendations(self.cfg.feishu_owner_open_id)
+        self.assertEqual(state["last_batch"]["jobs"]["1"]["id"], "match")
+
+    def test_natural_digest_mail_and_status_reuse_existing_handlers(self):
+        self._mock_natural_reply(tool("job_action", action="digest"))
+        with patch.object(self.bot.executor, "submit") as submit:
+            self.bot._handle_text("dm", "p2p", "更新一下今天的求职早报", True, "digest")
+            submit.assert_called_once_with(self.bot._manual_digest, "dm", True)
+            self.assertEqual(self.bot.api.send_text.call_args.args[1], "正在处理…")
+            submit.reset_mock()
+            self.bot.deepseek.chat.return_value = tool("assistant_action", action="check_mail")
+            self.bot._handle_text("dm", "p2p", "现在到收件箱扫描一遍看看", True, "scan")
+            submit.assert_called_once_with(self.bot._manual_mail, "dm", True)
+            for phrase, value, expected in (("补查昨天的邮件", "昨天", (datetime.now(self.bot.tz).date() - timedelta(days=1)).isoformat()),
+                                            ("补查12月10号的邮件", "12月10号", mail_backfill_day("12月10号", datetime.now(self.bot.tz).date()).isoformat())):
+                submit.reset_mock()
+                self.bot.deepseek.chat.return_value = tool("assistant_action", action="backfill_mail", date=value)
+                self.bot._handle_text("dm", "p2p", phrase, True, "backfill")
+                submit.assert_called_once_with(self.bot._manual_mail, "dm", True, f"补查 {expected}")
+            submit.reset_mock()
+            self.bot.deepseek.chat.return_value = tool("assistant_action", action="status")
+            self.bot._handle_text("dm", "p2p", "看看现在机器人运行得怎样", True, "status")
+            submit.assert_not_called()
+            self.assertIn("job-bot 状态", self.bot.api.send_text.call_args.args[1])
+        self.assertEqual(mail_backfill_day("12月10号", date(2027, 1, 1)), date(2026, 12, 10))
+        with self.assertRaises(WorkbenchError):
+            mail_backfill_day("2月30日", date(2026, 12, 11))
+
+    def test_natural_keep_by_company_and_ordinal_uses_private_context(self):
+        owner, state = self._recommendation_state()
+        state["last_batch"]["jobs"]["1"]["title"] = "后端实习 https://source.example/path demo@example.test"
+        self.bot.state.save_job_recommendations(state)
+        self._mock_natural_reply(tool("job_action", action="feedback_keep", names=["字节", "美团"], numbers=[1, 3]))
+        self.bot._handle_text("dm", "p2p", "字节和美团那两个我要了", True, "pick")
+        state = self.bot.state.job_recommendations(owner)
+        self.assertEqual(set(state["saved"]), {"job-1", "job-3"})
+        self.assertEqual(set(state["dismissed"]), {"job-2", "job-4"})
+        prompt = self.bot.deepseek.chat.call_args.args[0][0]["content"]
+        self.assertIn('"number": 1, "company": "字节跳动"', prompt)
+        self.assertNotIn("source.example", prompt)
+        self.assertNotIn("demo@example.test", prompt)
+        self.assertNotIn("job-1", prompt)
+
+    def test_natural_keep_by_numbers_and_swap_fetches_new_batch(self):
+        owner, state = self._recommendation_state()
+        self._mock_natural_reply(tool("job_action", action="feedback_keep", numbers=[1, 3]))
+        self.bot._handle_text("dm", "p2p", "第1个和第3个留着，其余pass", True, "keep")
+        self.assertEqual(set(self.bot.state.job_recommendations(owner)["saved"]), {"job-1", "job-3"})
+        self.bot.state.save_job_recommendations(state)
+        self._job_feed([job("fresh")], {"fresh": detail("全职实习")})
+        self.bot.deepseek.chat.return_value = tool("job_action", action="feedback_swap")
+        with patch.object(self.bot.executor, "submit", side_effect=lambda fn, *a, **k: fn(*a, **k)) as submit:
+            self.bot._handle_text("dm", "p2p", "这批有点不合适，能帮我再找一批吗", True, "swap")
+            self.assertEqual(submit.call_args.args[0], self.bot._change_job_batch)
+        current = self.bot.state.job_recommendations(owner)
+        self.assertEqual(set(current["dismissed"]), {"job-1", "job-2", "job-3", "job-4"})
+        self.assertEqual(current["last_batch"]["jobs"]["1"]["id"], "fresh")
+
+    def test_model_can_resolve_unique_company_names_to_numbers(self):
+        owner, _ = self._recommendation_state()
+        self._mock_natural_reply(tool("job_action", action="feedback_keep", numbers=[1, 3]))
+        self.bot._handle_text("dm", "p2p", "字节和美团那两个我要了", True, "companies")
+        self.assertEqual(set(self.bot.state.job_recommendations(owner)["saved"]), {"job-1", "job-3"})
+
+    def test_ambiguous_company_and_changed_batch_are_rejected(self):
+        owner, state = self._recommendation_state(("字节跳动", "字节跳动"))
+        self._mock_natural_reply(tool("job_action", action="feedback_keep", names=["字节"]))
+        self.bot._handle_text("dm", "p2p", "字节那个我要了", True, "ambiguous")
+        self.assertEqual(self.bot.state.job_recommendations(owner), state)
+        self.assertIn("多个岗位", self.bot.api.send_text.call_args.args[1])
+        self.bot.deepseek.chat.return_value = tool("job_action", action="feedback_keep", numbers=[1])
+        self.bot._handle_text("dm", "p2p", "字节那个我要了", True, "guessed")
+        self.assertEqual(self.bot.state.job_recommendations(owner), state)
+        self.assertIn("没有明确对应的岗位编号", self.bot.api.send_text.call_args.args[1])
+        self.bot._handle_text("dm", "p2p", "第一个留着先别管剩下的", True, "keep-other")
+        self.assertEqual(self.bot.state.job_recommendations(owner), state)
+        self.assertIn("请先确认是否也要剔除", self.bot.api.send_text.call_args.args[1])
+        def replace_batch(*args, **kwargs):
+            state["last_batch"]["jobs"]["1"]["id"] = "unrelated"
+            self.bot.state.save_job_recommendations(state)
+            return tool("job_action", action="feedback_keep", numbers=[1])
+        self.bot.deepseek.chat.side_effect = replace_batch
+        self.bot._handle_text("dm", "p2p", "第一个留着，其余都不要", True, "stale")
+        self.assertIn("批次已更新", self.bot.api.send_text.call_args.args[1])
+        self.assertFalse(self.bot.state.job_recommendations(owner)["saved"])
+
+    def test_natural_saved_list_remove_and_transfer_with_confirmation(self):
+        owner, _ = self._recommendation_state()
+        self.bot._review_job_batch("dm", ["1", "3"], "keep")
+        self._mock_natural_reply(tool("job_action", action="saved_list"))
+        self.bot._handle_text("dm", "p2p", "我的心仪岗位有哪些", True, "list")
+        self.assertIn("https://jobs.example.test/1", self.bot.api.send_text.call_args.args[1])
+        self.bot.workbench._request = Mock(return_value={})
+        self.bot.deepseek.chat.return_value = tool("job_action", action="saved_transfer", name="最后一个")
+        self.bot._handle_text("dm", "p2p", "把待投最后一个加进工作台", True, "transfer")
+        self.bot.workbench._request.assert_not_called()
+        code = self.bot._workbench_proposals["dm"][0][:8]
+        self.bot._handle_text("dm", "p2p", f"确认 {code}", True, "confirm")
+        self.bot.workbench._request.assert_called_once()
+        self.assertIn("美团", self.bot.workbench._request.call_args.args[2]["title"])
+        self.bot.deepseek.chat.return_value = tool("job_action", action="saved_remove", name="字节")
+        self.bot._handle_text("dm", "p2p", "把字节那个从待投里去掉", True, "remove")
+        self.assertEqual(set(self.bot.state.job_recommendations(owner)["saved"]), {"job-3"})
+
+    def test_chat_tools_unavailable_to_non_owner_and_small_talk_remains_chat(self):
+        owner, state = self._recommendation_state()
+        self._mock_natural_reply(tool("assistant_action", action="check_mail"))
+        with patch.object(self.bot.executor, "submit") as submit:
+            self.bot._handle_text("group", "group", "看看有没有面试邮件", True, "group")
+            self.bot._handle_text("guest", "p2p", "把待投最后一个加进工作台", False, "guest")
+            self.assertTrue(all(call.kwargs["tools"] == [] for call in self.bot.deepseek.chat.call_args_list))
+            self.assertTrue(all("脱敏岗位摘要" not in call.args[0][0]["content"] for call in self.bot.deepseek.chat.call_args_list))
+            self.bot.deepseek.chat.return_value = "可以先突出项目成果和技术取舍。"
+            self.bot._handle_text("dm", "p2p", "我该怎么写简历上的项目经历", True, "resume")
+            submit.assert_not_called()
+        self.assertEqual(self.bot.api.send_text.call_args.args[1], "可以先突出项目成果和技术取舍。")
+        self.assertEqual(self.bot.state.job_recommendations(owner), state)
+        self.assertFalse(self.bot._workbench_proposals)
+
+    def test_invalid_tool_inputs_do_not_enqueue_or_apply(self):
+        self._mock_natural_reply(tool("assistant_action", action="backfill_mail"))
+        with patch.object(self.bot.executor, "submit") as submit:
+            self.bot._handle_text("dm", "p2p", "帮我补查漏掉的邮件", True, "date-missing")
+            self.assertIn("哪一天", self.bot.api.send_text.call_args.args[1])
+            self.bot.deepseek.chat.return_value = tool("job_action", action="find", max_age_days=-1)
+            self.bot._handle_text("dm", "p2p", "帮我筛一筛", True, "invalid")
+            submit.assert_not_called()
+
+    def test_direct_commands_bypass_tools_and_denied_user_cannot_scan_or_write(self):
+        self._mock_natural_reply(tool("assistant_action", action="check_mail"))
+        self.bot.workbench.enabled = False
+        with (patch.object(self.bot.executor, "submit") as submit,
+              patch.object(self.bot, "_confirm_workbench") as confirm,
+              patch.object(self.bot, "_confirm_mail") as confirm_mail):
+            self.bot._handle_text("guest", "p2p", "/查邮件", False, "no-mail")
+            self.bot._handle_text("group", "group", "/待办 添加 越权", False, "no-write")
+            submit.assert_not_called()
+            self.assertFalse(self.cfg.todos_file.exists())
+            self.bot._handle_text("dm", "p2p", "确认 abcdef12", True, "direct-confirm")
+            self.bot._handle_text("dm", "p2p", "记到工作台 abcdef1234", True, "direct-mail")
+            self.bot._handle_text("dm", "p2p", "/早报", True, "direct-digest")
+            confirm.assert_called_once_with("dm", "abcdef12")
+            confirm_mail.assert_called_once_with("dm", ["abcdef1234"])
+            submit.assert_called_once_with(self.bot._manual_digest, "dm", True)
+        self.bot.deepseek.chat.assert_not_called()
+
+    def test_top_n_groups_and_feedback_numbering_stay_aligned(self):
+        entries = [job("pending"), job("good"), job("lower")]
+        qualifying = detail("全职实习")
+        pending = detail("全职实习；计算机专业", add_requirements=False)
+        self._job_feed(entries, {"pending": pending, "good": qualifying, "lower": qualifying})
+        self.bot.deepseek.enabled = True
+        self.bot.deepseek.score_jobs = Mock(side_effect=lambda persona, options: {
+            item["number"]: {"score": {"pending": 99, "good": 72, "lower": 50}[item["title"].split("-")[-1]], "reason": 0}
+            for item in options
+        })
+        batch = []
+        profile = self.bot._default_job_search()
+        report = self.bot._job_report("测试", profile, datetime.now(self.bot.tz).date(), 10, 10, (1, 1),
+                                      batch=batch, personalize=True)
+        displayed = re.findall(r"^(\d+)\. .*产品岗位-(\w+)", report, re.MULTILINE)
+        self.assertEqual(displayed, [("1", "good"), ("2", "pending")])
+        self.assertEqual([row["id"] for row in batch], ["good", "pending"])
+
+    def test_degree_requirements_allow_explicit_undergraduate_alternatives(self):
+        profile = JobSearchProfile(education="本科", major="")
+        for jd in ("仅限研究生或本科在读", "学历要求：研究生/本科在读", "仅限硕士或者本科在读", "本科及以上"):
+            with self.subTest(jd=jd):
+                self.assertEqual(qualification_evidence({}, jd, profile), ([], False))
+        self.assertTrue(qualification_evidence({}, "仅限硕士或博士", profile)[1])
+        pending, excluded = qualification_evidence({"degree_min": "硕士"}, "仅限研究生或本科在读", profile)
+        self.assertFalse(excluded)
+        self.assertIn("学历字段与 JD 要求有冲突", pending)
 
 
 def fixture_mail(subject, plain, html=None):
