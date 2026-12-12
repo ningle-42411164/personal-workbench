@@ -328,7 +328,6 @@ function guardClick(event) {
 .pair .days b { font-size:1.875rem; }
 @media(max-width:360px) { .pair { gap:8px; } .pair .day-face { padding:10px; } }
 
-.stack { height:354px; }
 .stack .day-stage {
   --face-height:calc(326px - var(--peek-height));
   position:relative; display:block; height:326px; overflow:hidden; isolation:isolate;
@@ -359,7 +358,10 @@ function guardClick(event) {
 .stack .day-content:not(.expanded) .day-name span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 .stack .day-content:not(.expanded) .day-labels { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .stack .day-content:not(.expanded) .day-labels .project-user-tag { display:inline; white-space:nowrap; }
-.stack .expanded .day-summary { min-height:0; overflow:auto; overscroll-behavior:contain; }
+/* 展开时仅前卡撑高舞台。位移不占文档流，底部补足堆叠露出的高度。 */
+.stack .day-stage:has(.expanded) { height:auto; padding-bottom:var(--peek-height); }
+.stack .day-face:has(.expanded) { position:relative; height:auto; min-height:var(--face-height); }
+.stack .expanded { padding-block:6px; }
 .stack .day-count { margin-top:7px; }
 .stack .days { justify-content:center; }
 .stack .days b { font-size:2.375rem; line-height:1.08; }
@@ -367,7 +369,7 @@ function guardClick(event) {
 .stack .day-actions button { min-height:34px; }
 
 .prev,.next {
-  position:absolute; z-index:12; top:calc(var(--peek-height) + var(--face-height) / 2); transform:translateY(-50%);
+  position:absolute; z-index:12; top:calc(50% + var(--peek-height) / 2); transform:translateY(-50%);
   display:grid; place-items:center; width:44px; height:44px; min-height:0; padding:0; border-radius:50%;
   background:var(--panel-1); color:var(--date-accent); box-shadow:0 2px 9px #243d3610;
 }

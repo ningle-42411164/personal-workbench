@@ -132,8 +132,16 @@ header .eyebrow { padding-right:50px; display: block; color: var(--primary); fon
 header h1 { font-size: clamp(30px, 6vw, 36px); line-height: 1.25; margin: 12px 0 0; color: var(--ink); }
 .empty, footer p, .hint { color: var(--muted); }
 .panel { background: var(--panel-1); border: 1px solid var(--line); border-radius: 16px; padding: 22px; margin-top: 20px; }
-.quick-form { margin-top: 6px; }
-.quick-heading { display:inline-flex; align-items:center; gap:4px; vertical-align:middle; }
+.panel.quick-entry { display:flex; align-items:center; gap:12px; margin-top:6px; padding:10px 16px; }
+.quick-trigger { display:flex; align-items:center; gap:10px; flex:1; min-height:46px; padding:0; background:transparent; color:var(--ink); font-weight:600; }
+.quick-trigger span { display:grid; place-items:center; width:32px; height:32px; border-radius:10px; background:var(--primary); color:var(--primary-ink); font-size:22px; }
+.quick-heading { display:flex; align-items:center; justify-content:space-between; }
+.quick-form .more-toggle { margin-right:auto; }
+.quick-form #task-title { margin-top:0; }
+.item-create { margin-top:16px; }
+.project-dialog-body :is(.item-create, .quick-form, .date-form, .category-add-form) :is(input, textarea, select) { font-size:16px; }
+.project-dialog-body .project-tag-picker { min-width:0; }
+.project-dialog-body .project-choice-list label { min-width:0; overflow-wrap:anywhere; }
 h2 { font-size: 18px; margin: 0 0 16px; }
 small { font-weight: normal; color: var(--completed); margin-left: 8px; }
 input:not([type=checkbox]), select { display: block; width: 100%; font: inherit; padding: 13px; margin: 10px 0; border: 1px solid var(--input-border); border-radius: 8px; background: var(--panel-1); color: inherit; }
@@ -142,17 +150,14 @@ button { font: inherit; background: var(--primary); color: var(--primary-ink); b
 button:disabled { opacity: .5; cursor: not-allowed; }
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
 input:focus, select:focus { border-color: var(--primary); }
-.form-actions, .quick-options, .import-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.form-actions { justify-content: space-between; }
-.quick-options label { display: inline-flex; align-items: center; gap: 5px; }
-.quick-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.quick-options, .import-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.quick-options label { display: inline-flex; align-items: center; gap: 5px; min-height:44px; }
 .hint { margin-bottom: 0; font-size: 13px; }
-.quick-hint { margin: 0; color: var(--completed); font-size: 12px; }
-.more-toggle { margin: 0; font-size: 13px; white-space: nowrap; }
+.more-toggle { min-height:44px; font-size: 14px; white-space: nowrap; }
 .more-options { margin-top: 8px; padding: 12px; border-radius: 10px; background: var(--panel-3); font-size: 13px; }
 .more-options label { display: block; margin-top: 8px; }
 .quick-type-options { display: flex; flex-wrap: wrap; gap: 6px; }
-.quick-type-options button { padding: 7px 10px; background: var(--secondary); color: var(--button-ink); font-size: 13px; }
+.quick-type-options button { min-height:40px; padding: 7px 10px; background: var(--secondary); color: var(--button-ink); font-size: 14px; }
 .quick-type-options button[aria-pressed=true] { background: var(--primary); color: var(--primary-ink); }
 .routine-strip { margin-top: 12px; padding: 0 2px; }
 .routine-strip-head { display: flex; align-items: center; gap: 8px; min-height: 36px; }
@@ -352,7 +357,7 @@ input:not([type=checkbox]), select, .project-edit textarea { background:var(--in
 .history-heading { display:flex; flex-wrap:wrap; gap:2px 8px; align-items:baseline; }
 .project-timeline p { margin:4px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }
 
-.quick-tag-entry { float:right; min-height:44px; margin-top:-12px; }
+.quick-tag-entry { min-height:44px; }
 .quick-tag-picker { clear:both; padding-top:8px; }
 .tag-results,.quick-tag-selection { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
 .tag-results button,.quick-tag-selection button { min-height:44px; padding:6px 9px; overflow-wrap:anywhere; }

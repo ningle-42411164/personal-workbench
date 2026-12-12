@@ -1,7 +1,7 @@
 <script setup>
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { markDialogOpened, lockDialogPage, unlockDialogPage } from '../data/effectHost.js';
-const props = defineProps({ title: String, requestClose: Function, open: { type:Boolean, default:true } });
+const props = defineProps({ title: String, requestClose: Function, focusInput: Boolean, open: { type:Boolean, default:true } });
 const dialog = ref(null);
 let previous, outside = false;
 function isOutside(event) {
@@ -13,11 +13,20 @@ function viewport() {
   dialog.value?.style.setProperty('--card-height', `${v?.height ?? window.innerHeight}px`);
   dialog.value?.style.setProperty('--card-top', `${(v?.offsetTop ?? 0) + (v?.height ?? window.innerHeight) / 2}px`);
 }
+function resizeCard() {
+  viewport();
+  const card = dialog.value;
+  const field = document.activeElement;
+  if (card?.open && card.contains(field) && field.matches('input, textarea, select')) {
+    field.scrollIntoView({block:'nearest'});
+  }
+}
 function openCard() {
   if (!dialog.value || dialog.value.open) return;
   previous = document.activeElement;
   lockDialogPage(document,dialog.value); viewport(); markDialogOpened(dialog.value); dialog.value.showModal();
-  dialog.value.querySelector('h2').focus();
+  const field = props.focusInput && dialog.value.querySelector('input:not([disabled])');
+  (field || dialog.value.querySelector('h2')).focus({ preventScroll:true });
 }
 function closeCard() {
   if (!dialog.value?.open) return;
@@ -26,11 +35,11 @@ function closeCard() {
 watch(() => props.open, open => open ? openCard() : closeCard(), {flush:'post'});
 onMounted(() => {
   if (props.open) openCard();
-  window.visualViewport?.addEventListener('resize', viewport);
+  window.visualViewport?.addEventListener('resize', resizeCard);
   window.visualViewport?.addEventListener('scroll', viewport);
 });
 onBeforeUnmount(() => {
-  window.visualViewport?.removeEventListener('resize', viewport);
+  window.visualViewport?.removeEventListener('resize', resizeCard);
   window.visualViewport?.removeEventListener('scroll', viewport);
   closeCard();
 });

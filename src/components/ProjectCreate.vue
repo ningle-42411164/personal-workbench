@@ -40,7 +40,7 @@ async function save() {
 </script>
 
 <template>
-  <ProjectCard title="新增项目" :request-close="requestClose">
+  <ProjectCard title="新增项目" focus-input :request-close="requestClose">
   <form class="category-add-form project-edit" @submit.prevent="save">
     <label>项目名称<input v-model="draft.title" maxlength="150" :disabled="!canEdit"></label>
     <label>当前情况<textarea v-model="draft.currentSituation" rows="3" :disabled="!canEdit"></textarea></label>

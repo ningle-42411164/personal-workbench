@@ -28,6 +28,7 @@ import SortToggle from './components/SortToggle.vue';
 import { togglePin, compareRows, frontRank, moveRank, returnTodo } from './data/itemOrder.js';
 import ProjectDialog from './components/ProjectDialog.vue';
 import TrashSection from './components/TrashSection.vue';
+import ItemCreate from './components/ItemCreate.vue';
 import ProjectCreate from './components/ProjectCreate.vue';
 import OrdinaryItem from './components/OrdinaryItem.vue';
 import CloudConnection from './components/CloudConnection.vue';
@@ -38,7 +39,7 @@ import { isKnownTestRecord } from './sync/knownTestRecords.js';
 import { useCloudWorkbench, fallbackNotice, localFallback } from './cloud/useCloudWorkbench.js';
 import { normalizeUserTags, availableUserTags } from './data/userTags.js';
 import { readSplashEnabled, writeSplashEnabled } from './data/splashPreference.js';
-import { COMPLETABLE_TYPES, moveNote, createImportantDate, updateImportantDate, createNote, createRoutine, createSimpleItem, createTodo, emptyWorkbenchData, isCalendarDate, readWorkbenchData, renameItem, toggleTodo, validateWorkbenchData } from './data/workbenchData.js';
+import { COMPLETABLE_TYPES, moveNote, createImportantDate, updateImportantDate, createNote, createSimpleItem, createTodo, emptyWorkbenchData, isCalendarDate, readWorkbenchData, renameItem, toggleTodo, validateWorkbenchData } from './data/workbenchData.js';
 
 // 只有原首页这一套工作视图；手机更新后按已授权的节点一规则自动纳入待办和项目。
 const cloud = useCloudWorkbench();
@@ -93,6 +94,8 @@ const title = ref('');//保存输入框当前的文字。
 const urgent = ref(false);//保存“急需处理”复选框是否勾选。
 const message = ref('');//保存需要展示给用户的错误提示
 const needProcessing = ref(false);
+const quickOpen = ref(false);
+const quickError = ref('');
 const showMoreOptions = ref(false);
 const quickType = ref('default');
 // 标签随整份草稿保留；收起和切换类型不清空，保存成功才清空。
@@ -118,13 +121,10 @@ const quickTypes = [
   { type: 'project', label: '项目' }, { type: 'shopping', label: '购物' },
   { type: 'waiting', label: '等待中' }, { type: 'creation', label: '娱乐/创作' },
 ];
+const quickTypeLabel = computed(() => quickTypes.find(option => option.type === quickType.value)?.label);
 const routineTitle = ref('');
-const showRoutineForm = ref(false);
 const editingRoutine = ref(null);
 const editingRoutineId = computed(() => editingRoutine.value?.id);
-const importantTitle = ref('');
-const importantTargetDate = ref('');
-const showImportantForm = ref(false);
 const importantEdit = ref(null);
 const importantEditError = ref('');
 const categories = [
@@ -137,7 +137,6 @@ const categories = [
 const expandedCategories = ref({ note: false, waiting: false, creation: false, shopping: false });
 const addingCategory = ref(null);
 const projectSource = ref(null), projectSeed = ref(null);
-const categoryTitle = ref('');
 const selectedNoteId = ref(null);
 const conversionType = ref('todo');
 const conversionDate = ref('');
@@ -193,7 +192,7 @@ async function locateSearch(id) {
   searchMessage.value = '';
   const item = personalItems.value.find(value => value.id === id);
   if (!item) { searchMessage.value = '该事项已不存在，请重新搜索。'; return; }
-  if (selectedProjectId.value || projectSource.value || importOpen.value || tagRulesOpen.value) {
+  if (selectedProjectId.value || projectSource.value || addingCategory.value || quickOpen.value || importOpen.value || tagRulesOpen.value) {
     searchMessage.value = '请先保存或取消当前弹窗中的编辑，再定位。'; return;
   }
   const protectedItem = editingOrdinary.value[id];
@@ -306,6 +305,7 @@ function completedMessage(item, done) {
 async function locateCompleted(target) {
   const exists = () => [...completedTodos.value, ...completedProjects.value].some(item => item.id === target.id && item.type === target.type);
   if (!exists() || !await flushOrdinary()) return;
+  if (addingCategory.value || quickOpen.value) return;
   if (projectSource.value && !projectCreate.value?.requestClose()) return;
   if (editingRoutineId.value) {
     await saveRoutine();
@@ -444,12 +444,29 @@ function openProjectCreate(source) {
 }
 
 function selectQuickType(type) {
+  quickError.value = '';
   quickType.value = type;
   if (type === 'project') openProjectCreate('quick');
   else onQuickTypeChange();
 }
 
+function openQuick(more = false) {
+  if (!canEditLocal.value) return;
+  showMoreOptions.value = more;
+  quickOpen.value = true;
+}
+
+function requestQuickClose() {
+  if (localSaving.value) return;
+  const dirty = title.value || quickTags.value.length || needProcessing.value || urgent.value ||
+    quickTargetDate.value || quickReminderDate.value || quickType.value !== 'default';
+  if (dirty && !window.confirm('放弃尚未保存的快速记录？')) return;
+  clearQuickDraft();
+}
+
 function clearQuickDraft() {
+  quickOpen.value = false;
+  quickError.value = '';
   title.value = '';
   quickTags.value = []; removedQuickTags.value = []; tagPickerOpen.value = false;
   needProcessing.value = false;
@@ -460,16 +477,17 @@ function clearQuickDraft() {
   showMoreOptions.value = false;
 }
 
-async function createFullProject(project) {
-  const source = projectSource.value;
-  const saved = await saveTasks([...workbenchData.value.items, project]);
-  if (saved) {
-    if (source === 'quick') clearQuickDraft();
-    notify(creationText.project);
-  }
+async function saveNewItem(item) {
+  const saved = await saveTasks([...workbenchData.value.items, item]);
+  if (saved && creationText[item.type]) notify(creationText[item.type]);
   return saved;
 }
 
+async function createFullProject(project) {
+  const saved = await saveNewItem(project);
+  if (saved && projectSource.value === 'quick') clearQuickDraft();
+  return saved;
+}
 
 // 先确认保存成功，再更新页面，避免出现“看似保存但实际丢失”。
 // 这个 saveTasks 仍负责浏览器保存和 Vue 状态；现在等待 IndexedDB 把事项与队列一起提交。
@@ -509,11 +527,14 @@ async function saveTasks(nextTasks, localAction) {//nextTasks是这个函数接�
 //创建新任务task后，把新任务和旧任务（...tasks.value）一起丢给saveTasks保存到浏览器
 // 2.0 现在把各种类型的事项放在同一个 items 数组中。
 async function addTask() {
+  if (!canEditLocal.value) return;
+  quickError.value = '';
   // default 是路由模式而非事项类型；明确选择类型后，复选框只控制 priority，不把分类改成 todo。
   if (quickType.value === 'project') { openProjectCreate('quick'); return; }
-  if (!title.value.trim()) { message.value = '请先填写记录内容。'; return; }//非空字符串在 JS 里算 true,trim()删掉了title.value两端的空格之后，再！判断是否ture
+  if (!title.value.trim()) { quickError.value = '请先填写记录内容。'; return; }//非空字符串在 JS 里算 true,trim()删掉了title.value两端的空格之后，再！判断是否ture
   if (quickType.value === 'importantDate' && !isCalendarDate(quickTargetDate.value)) {
-    message.value = '请先选择有效的目标日期。'; return;
+    showMoreOptions.value = true;
+    quickError.value = '请先选择有效的目标日期。'; return;
   }
   const now = new Date().toISOString();
   const item = quickType.value === 'default'
@@ -525,23 +546,11 @@ async function addTask() {
       : createSimpleItem(quickType.value, title.value.trim(), now, needProcessing.value);
   item.tags = normalizeUserTags(selectedQuickTags.value);
   if(item.type==='waiting' && quickReminderDate.value){
-    try{Object.assign(item,setReminderDate(item,quickReminderDate.value,now));}catch(error){message.value=error.message;return;}
+    try{Object.assign(item,setReminderDate(item,quickReminderDate.value,now));}catch(error){quickError.value=error.message;return;}
   }
   // 先生成新数组交给保存入口，只有返回 true 才清空草稿，失败时输入和标签保留。
-  if (await saveTasks([...workbenchData.value.items, item])) {
-    if (creationText[item.type]) notify(creationText[item.type]);
-    clearQuickDraft();
-  }//把旧，新任务丢上浏览器保存后清空输入框
-}
-
-function toggleMoreOptions() {
-  showMoreOptions.value = !showMoreOptions.value;
-  if (!showMoreOptions.value) {
-    quickType.value = 'default';
-    quickTargetDate.value = '';
-    needProcessing.value = false;
-    urgent.value = false;
-  }
+  if (await saveNewItem(item)) clearQuickDraft();
+  else quickError.value = message.value || '保存失败，输入已保留，请重试。';
 }
 
 function onQuickTypeChange() {
@@ -550,21 +559,7 @@ function onQuickTypeChange() {
 }
 
 function openCategoryForm(type) {
-  if (addingCategory.value && categoryTitle.value && !window.confirm('放弃尚未保存的内容？')) return;
-  addingCategory.value = addingCategory.value === type ? null : type;
-  categoryTitle.value = '';
-}
-
-async function addCategoryItem() {
-  if (!categoryTitle.value.trim()) { message.value = '请先填写内容。'; return; }
-  const item = addingCategory.value === 'note'
-    ? createNote(categoryTitle.value.trim()) : addingCategory.value === 'todo'
-      ? createTodo(categoryTitle.value.trim(), false) : createSimpleItem(addingCategory.value, categoryTitle.value.trim());
-  if (await saveTasks([...workbenchData.value.items, item])) {
-    if (creationText[item.type]) notify(creationText[item.type]);
-    categoryTitle.value = '';
-    addingCategory.value = null;
-  }
+  if (canEditLocal.value) addingCategory.value = type;
 }
 
 function openNoteDetails(item) {
@@ -638,33 +633,26 @@ async function saveProject(nextProject, expected) {
   return true;
 }
 
-function openRoutineForm(item = null) {
+function openRoutineForm(item) {
   editingRoutine.value = item;
-  routineTitle.value = item?.title ?? '';
-  showRoutineForm.value = true;
+  routineTitle.value = item.title;
 }
 
-function requestRoutineClose(){if(editingRoutineId.value){void saveRoutine();return;}if(!routineTitle.value || window.confirm('放弃尚未保存的日常事项？'))closeRoutineForm();}
 function closeRoutineForm() {
-  showRoutineForm.value = false;
   editingRoutine.value = null;
   routineTitle.value = '';
 }
 
 async function saveRoutine() {
-  if (editingRoutine.value && !currentItem(editingRoutine.value)) return;
-  if (!routineTitle.value.trim()) { message.value = '请先填写日常持续事项。'; return; }
-  const nextItems = editingRoutineId.value
-    ? workbenchData.value.items.map(item => {
-      if (item.id !== editingRoutineId.value) return item;
-      const { remark, ...routine } = item;
-      return renameItem(routine, routineTitle.value.trim());
-    })
-    : [...workbenchData.value.items, createRoutine(routineTitle.value.trim())];
-  const editing = editingRoutineId.value;
-  if (editing && workbenchData.value.items.find(item => item.id === editing)?.title === routineTitle.value.trim()) { closeRoutineForm(); return; }
+  const current = currentItem(editingRoutine.value);
+  if (!current) return;
+  const name = routineTitle.value.trim();
+  if (!name) { message.value = '请先填写日常持续事项。'; return; }
+  if (current.title === name) { closeRoutineForm(); return; }
+  const { remark, ...routine } = current;
+  const nextItems = workbenchData.value.items.map(item => item.id === current.id ? renameItem(routine, name) : item);
   if (await saveTasks(nextItems)) {
-    if (editing) notify('修改已保存到本机');
+    notify('修改已保存到本机');
     closeRoutineForm();
   }
 }
@@ -734,22 +722,6 @@ async function saveImportantEdit() {
   }
 }
 
-async function addImportantDate() {
-  if (!importantTitle.value.trim() || !importantTargetDate.value) { message.value = '请填写重要日名称和目标日期。'; return; }
-  if (await saveTasks([...workbenchData.value.items, createImportantDate(importantTitle.value.trim(), importantTargetDate.value)])) {
-    importantTitle.value = '';
-    importantTargetDate.value = '';
-    showImportantForm.value = false;
-  }
-}
-
-function closeImportantForm() {
-  if ((importantTitle.value || importantTargetDate.value) && !window.confirm('放弃尚未保存的重要日？')) return;
-  showImportantForm.value = false;
-  importantTitle.value = '';
-  importantTargetDate.value = '';
-}
-
 //导出任务备份
 function exportTasks() {
   if (!storageReadable.value) return;
@@ -814,62 +786,71 @@ async function confirmImport() {
           <button v-for="(item, index) in routines" :key="item.id" :id="'item-' + item.id" :class="{located:highlighted === item.id}" type="button" class="routine-chip" :disabled="!canEditLocal" :aria-label="`编辑日常持续：${item.title}`" @click="openRoutineForm(item)">{{ item.title }}<span v-if="index < routines.length - 1" class="routine-separator" aria-hidden="true"> /</span></button>
           <span v-if="!routines.length" class="routine-empty">还没有日常提醒</span>
         </div>
-        <button type="button" class="mini-add" :disabled="!canEditLocal" :aria-label="showRoutineForm ? '关闭日常持续编辑' : '添加日常持续'" :aria-expanded="showRoutineForm" @click="showRoutineForm ? requestRoutineClose() : openRoutineForm()">{{ showRoutineForm ? '×' : '+' }}</button>
+        <button type="button" class="mini-add" :disabled="!canEditLocal" aria-label="添加日常持续" aria-haspopup="dialog" @click="openCategoryForm('routine')">+</button>
       </div>
-      <form v-if="showRoutineForm" class="routine-editor" @submit.prevent="saveRoutine">
+      <form v-if="editingRoutine" class="routine-editor" @submit.prevent="saveRoutine">
         <label for="routine-title">名称</label>
         <input id="routine-title" v-model="routineTitle" maxlength="150" placeholder="添加一条日常提醒" :disabled="!canEditLocal">
         <div class="form-buttons">
           <button v-if="editingRoutineId" type="button" class="text-button danger delete-button" :disabled="!canEditLocal" @click="deleteRoutine(editingRoutine)">删除</button>
-          <button type="button" class="secondary" @click="requestRoutineClose">取消</button>
+          <button type="button" class="secondary" @click="saveRoutine">收起</button>
           <button :disabled="!canEditLocal">保存</button>
         </div>
       </form>
     </section>
-    <!-- v-model 维护输入草稿；submit.prevent 阻止浏览器刷新页面，保存流程由 addTask 接管。 -->
-    <form class="panel quick-form" @submit.prevent="addTask">
-      <div class="quick-heading">
-        <label for="task-title">快速记录</label>
-        <QuickHelp>{{ quickType === 'default' ? '默认存入随笔；勾选“录入待办”后存入待办。' : '勾选“优先处理”会为所选分类的事项添加优先处理标记。' }}</QuickHelp>
-      </div>
-      <button type="button" class="text-button quick-tag-entry" :aria-expanded="tagPickerOpen" @click="tagPickerOpen = !tagPickerOpen">标签</button>
-      <input id="task-title" v-model="title" maxlength="150" placeholder="记录一下..." :disabled="!canEditLocal">
-      <div v-if="selectedQuickTags.length" class="quick-tag-selection" aria-label="本次记录标签"><button v-for="tag in selectedQuickTags" :key="tag" type="button" class="secondary" :aria-label="'移除标签 ' + tag" @click="removeQuickTag(tag)">#{{ tag }} ×</button></div>
-      <div class="form-actions">
+    <div class="panel quick-entry">
+      <button type="button" class="quick-trigger" aria-haspopup="dialog" :disabled="!canEditLocal" @click="openQuick()">
+        <span aria-hidden="true">+</span> 快速记录
+      </button>
+      <button type="button" class="text-button more-toggle" aria-haspopup="dialog" :disabled="!canEditLocal" @click="openQuick(true)">更多选项</button>
+    </div>
+    <ProjectCard v-if="quickOpen && !projectSource" title="快速记录" focus-input :request-close="requestQuickClose">
+      <template #hint>
+        <QuickHelp below>{{ quickType === 'default' ? '默认存入随笔；勾选“录入待办”后存入待办。' : '勾选“优先处理”会为所选分类的事项添加优先处理标记。' }}</QuickHelp>
+      </template>
+      <!-- v-model 维护输入草稿；submit.prevent 阻止浏览器刷新页面，保存流程由 addTask 接管。 -->
+      <form class="quick-form" @submit.prevent="addTask">
+        <div class="quick-heading">
+          <label for="task-title">记录内容<span v-if="quickTypeLabel"> · {{ quickTypeLabel }}</span></label>
+          <button type="button" class="text-button quick-tag-entry" :aria-expanded="tagPickerOpen" @click="tagPickerOpen = !tagPickerOpen">标签</button>
+        </div>
+        <input id="task-title" v-model="title" maxlength="150" placeholder="记录一下..." :disabled="!canEditLocal">
+        <div v-if="selectedQuickTags.length" class="quick-tag-selection" aria-label="本次记录标签"><button v-for="tag in selectedQuickTags" :key="tag" type="button" class="secondary" :aria-label="'移除标签 ' + tag" @click="removeQuickTag(tag)">#{{ tag }} ×</button></div>
+        <QuickTagPicker v-if="tagPickerOpen" :available="availableProjectTags" :selected="selectedQuickTags" @select="selectQuickTag" />
+        <div v-if="showMoreOptions" class="more-options">
+          <div class="quick-type-options" role="group" aria-label="记录类型">
+            <button v-for="option in quickTypes" :key="option.type" type="button" :aria-pressed="quickType === option.type" @click="selectQuickType(option.type)">{{ option.label }}</button>
+            <button v-if="quickType !== 'default'" type="button" @click="selectQuickType('default')">清除选择</button>
+          </div>
+          <div v-if="quickType === 'waiting'" class="quick-reminder reminder-editor"><div class="reminder-field-head"><label for="quick-reminder-date">提醒</label><QuickHelp label="提醒说明">填写任务当天日期，提前一天转入待办并提醒。</QuickHelp></div><input id="quick-reminder-date" v-model="quickReminderDate" type="date" :disabled="!canEditLocal"></div>
+          <label v-if="quickType === 'importantDate'" for="quick-target-date">目标日期</label>
+          <input v-if="quickType === 'importantDate'" id="quick-target-date" v-model="quickTargetDate" type="date" :disabled="!canEditLocal">
+        </div>
         <div class="quick-options">
           <label><input v-model="needProcessing" type="checkbox"> {{ quickType === 'default' ? '录入待办' : '优先处理' }}</label>
           <label v-if="quickType === 'default' && needProcessing"><input v-model="urgent" type="checkbox"> 急需处理</label>
         </div>
-        <div class="quick-actions">
-          <button type="button" class="text-button more-toggle" :aria-expanded="showMoreOptions" @click="toggleMoreOptions">{{ showMoreOptions ? '收起选项' : '更多选项' }}</button>
+        <p v-if="quickError" role="alert" class="error">{{ quickError }}</p>
+        <div class="form-buttons">
+          <button type="button" class="text-button more-toggle"
+            :aria-expanded="showMoreOptions" @click="showMoreOptions = !showMoreOptions">{{ showMoreOptions ? '收起选项' : '更多选项' }}</button>
+          <button type="button" class="secondary" :disabled="localSaving" @click="requestQuickClose">取消</button>
           <button :disabled="!canEditLocal">记录</button>
         </div>
-      </div>
-      <QuickTagPicker v-if="tagPickerOpen" :available="availableProjectTags" :selected="selectedQuickTags" @select="selectQuickTag" />
-      <div v-if="showMoreOptions" class="more-options">
-        <div class="quick-type-options" role="group" aria-label="记录类型">
-          <button v-for="option in quickTypes" :key="option.type" type="button" :aria-pressed="quickType === option.type" @click="selectQuickType(option.type)">{{ option.label }}</button>
-          <button v-if="quickType !== 'default'" type="button" @click="quickType = 'default'; onQuickTypeChange()">清除选择</button>
-        </div>
-        <div v-if="quickType === 'waiting'" class="quick-reminder reminder-editor"><div class="reminder-field-head"><label for="quick-reminder-date">提醒</label><QuickHelp label="提醒说明">填写任务当天日期，提前一天转入待办并提醒。</QuickHelp></div><input id="quick-reminder-date" v-model="quickReminderDate" type="date" :disabled="!canEditLocal"></div>
-        <label v-if="quickType === 'importantDate'" for="quick-target-date">目标日期</label>
-        <input v-if="quickType === 'importantDate'" id="quick-target-date" v-model="quickTargetDate" type="date" :disabled="!canEditLocal">
-      </div>
-    </form>
-    <p v-if="message" role="alert" class="error">{{ message }}</p>
+      </form>
+    </ProjectCard>
+    <p v-if="message && !quickOpen && !addingCategory" role="alert" class="error">{{ message }}</p>
 
     <section class="panel date-section" aria-label="重要日卡片">
       <div class="category-heading">
         <span class="date-heading-label"><strong>重要日</strong><QuickHelp v-if="importantDates.length >= 3 && sorting !== 'importantDate'" label="重要日滑动提示" beside>向左或右滑，均将前卡移到堆叠最上方。</QuickHelp></span>
         <small>{{importantDates.length}} 个</small>
         <SortToggle :active="sorting === 'importantDate'" @click="toggleSort('importantDate')" />
-        <button class="mini-add" aria-label="添加重要日" @click="showImportantForm ? closeImportantForm() : showImportantForm=true">{{showImportantForm ? '×' : '+'}}</button>
+        <button type="button" class="mini-add" :disabled="!canEditLocal" aria-haspopup="dialog" aria-label="添加重要日" @click="openCategoryForm('importantDate')">+</button>
       </div>
       <SortList :can-edit="canEditLocal" v-if="sorting === 'importantDate'" :items="importantDates" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
       <ImportantDateDeck ref="dateDeck" v-else :highlighted="highlighted" :items="importantDates" :today="today"
         :can-edit="canEditLocal" @delete="deleteItem" @edit="openImportantEdit" @pin="pinRow" />
-      <ImportantDateForm v-if="showImportantForm" prefix="important" v-model:title="importantTitle"
-        v-model:target-date="importantTargetDate" :can-edit="canEditLocal" @save="addImportantDate" @cancel="closeImportantForm" />
       <ProjectCard v-if="importantEdit" title="编辑重要日" :request-close="closeImportantEdit">
         <ImportantDateForm prefix="important-edit" v-model:title="importantEdit.title" v-model:target-date="importantEdit.targetDate"
           :can-edit="canEditLocal" :error="importantEditError" @save="saveImportantEdit" @cancel="closeImportantEdit" />
@@ -882,12 +863,8 @@ async function confirmImport() {
       <div class="category-heading">
         <button type="button" class="category-expand" :aria-expanded="showOpenTodos" :aria-label="`${showOpenTodos ? '收起' : '展开'}待办`" @click="toggleCategory('todo')"><CategoryChevron :expanded="showOpenTodos" /><span>待办</span><small v-if="!showOpenTodos">{{ openTodos.length }}</small></button>
         <SortToggle :active="sorting === 'todo'" @click="toggleSort('todo')" />
-        <button type="button" class="mini-add" :disabled="!canEditLocal" :aria-label="addingCategory === 'todo' ? '关闭待办添加' : '添加待办'" @click="openCategoryForm('todo')">{{ addingCategory === 'todo' ? '×' : '+' }}</button>
+        <button type="button" class="mini-add" :disabled="!canEditLocal" aria-label="添加待办" aria-haspopup="dialog" @click="openCategoryForm('todo')">+</button>
       </div>
-      <form v-if="addingCategory === 'todo'" class="category-add-form" @submit.prevent="addCategoryItem">
-        <input id="todo-title" v-model="categoryTitle" aria-label="待办内容" maxlength="150" :disabled="!canEditLocal" placeholder="新待办">
-        <div class="form-buttons"><button type="button" class="secondary" @click="openCategoryForm('todo')">取消</button><button :disabled="!canEditLocal">保存</button></div>
-      </form>
       <p v-if="showOpenTodos && !openTodos.length" class="empty">这里暂时没有待办。</p>
       <SortList :can-edit="canEditLocal" v-if="sorting === 'todo'" :items="sortRows('todo')" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
       <OrdinaryItem v-else :today="today" @pin="pinRow" v-for="(task, index) in visibleOpenTodos" :key="task.id" :id="'item-' + task.id" :class="{located:highlighted === task.id}" @return-note="sendBack(task)" :ref="el=>registerEditor(task.id,el)" :item="task" :can-edit="canEditLocal" :expanded="selectedTodoId === task.id" :ellipsis="!showOpenTodos && openTodos.length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(task)" @complete="toggleTask(task)" @delete="deleteItem(task)" />
@@ -898,7 +875,7 @@ async function confirmImport() {
       <div class="category-heading">
         <button type="button" class="category-expand" :aria-expanded="showProjects" :aria-label="`${showProjects ? '收起' : '展开'}项目`" @click="toggleCategory('project')"><CategoryChevron :expanded="showProjects" /><span>项目</span><small v-if="!showProjects">{{ projects.length }}</small></button>
         <SortToggle :active="sorting === 'project'" @click="toggleSort('project')" />
-        <button type="button" class="mini-add" :disabled="!canEditLocal" aria-label="添加项目" @click="openProjectCreate('category')">+</button>
+        <button type="button" class="mini-add" :disabled="!canEditLocal" aria-label="添加项目" aria-haspopup="dialog" @click="openProjectCreate('category')">+</button>
       </div>
       <p v-if="showProjects && !projects.length" class="empty">还没有项目</p>
       <SortList :can-edit="canEditLocal" v-if="sorting === 'project'" :items="sortRows('project')" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
@@ -917,12 +894,8 @@ async function confirmImport() {
           <CategoryChevron :expanded="expandedCategories[category.type]" /><span>{{ category.label }}</span><small v-if="!expandedCategories[category.type]">{{ categoryItems(category.type).length }}</small>
         </button>
         <SortToggle :active="sorting === category.type" @click="toggleSort(category.type)" />
-        <button type="button" class="mini-add" :disabled="!canEditLocal" :aria-label="`${addingCategory === category.type ? '关闭' : '添加'}${category.label}`" @click="openCategoryForm(category.type)">{{ addingCategory === category.type ? '×' : '+' }}</button>
+        <button type="button" class="mini-add" :disabled="!canEditLocal" :aria-label="'添加' + category.label" aria-haspopup="dialog" @click="openCategoryForm(category.type)">+</button>
       </div>
-      <form v-if="addingCategory === category.type" class="category-add-form" @submit.prevent="addCategoryItem">
-        <input :id="`add-${category.type}`" v-model="categoryTitle" :aria-label="`${category.label}内容`" maxlength="150" :disabled="!canEditLocal" placeholder="写点什么...">
-        <div class="form-buttons"><button type="button" class="secondary" @click="openCategoryForm(category.type)">取消</button><button :disabled="!canEditLocal">保存</button></div>
-      </form>
       <p v-if="!categoryItems(category.type).length" class="empty">{{ category.type === 'note' ? '随手记下的内容会出现在这里。' : `还没有${category.label}记录。` }}</p>
       <SortList :can-edit="canEditLocal" v-if="sorting === category.type" :items="sortRows(category.type)" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
       <OrdinaryItem v-else :today="today" @pin="pinRow" v-for="(item, index) in visibleCategoryItems(category.type)" :key="item.id" :id="'item-' + item.id" :class="{located:highlighted === item.id}" :ref="el=>registerEditor(item.id,el)" :item="item" :can-edit="canEditLocal" :expanded="item.type === 'note' ? selectedNoteId === item.id : selectedDetailId === item.id" :ellipsis="!expandedCategories[category.type] && categoryItems(category.type).length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(item)" @complete="toggleTask(item)" @delete="deleteItem(item)">
@@ -962,6 +935,8 @@ async function confirmImport() {
       </div>
     </section>
     <TrashSection :items="trashItems" :can-edit="canEditLocal" :error="trashError" @restore="restoreItem" />
+    <ItemCreate v-if="addingCategory" :type="addingCategory" :can-edit="canEditLocal"
+      :save-item="saveNewItem" @close="addingCategory = null" />
     <ProjectCreate ref="projectCreate" v-if="projectSource" :seed="projectSeed" :can-edit="canEditLocal"
       :available-tags="availableProjectTags" :save-project="createFullProject" @close="projectSource = null" />
     <footer class="workbench-footer">
