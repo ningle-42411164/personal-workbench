@@ -94,7 +94,8 @@ const title = ref('');//保存输入框当前的文字。
 const urgent = ref(false);//保存“急需处理”复选框是否勾选。
 const message = ref('');//保存需要展示给用户的错误提示
 const needProcessing = ref(false);
-const quickOpen = ref(false);
+const inlineDraft = ref(null);
+const quickOpen = computed(() => inlineDraft.value !== null);
 const quickError = ref('');
 const showMoreOptions = ref(false);
 const quickType = ref('default');
@@ -450,22 +451,37 @@ function selectQuickType(type) {
   else onQuickTypeChange();
 }
 
-function openQuick(more = false) {
-  if (!canEditLocal.value) return;
-  showMoreOptions.value = more;
-  quickOpen.value = true;
+function quickSnapshot() {
+  return {
+    title: title.value, todo: needProcessing.value, urgent: urgent.value,
+    tags: [...quickTags.value], removed: [...removedQuickTags.value],
+  };
+}
+
+function openQuick(withTags = false) {
+  if (!canEditLocal.value || quickOpen.value) return;
+  inlineDraft.value = quickSnapshot();
+  quickError.value = '';
+  tagPickerOpen.value = withTags;
+  showMoreOptions.value = true;
 }
 
 function requestQuickClose() {
-  if (localSaving.value) return;
-  const dirty = title.value || quickTags.value.length || needProcessing.value || urgent.value ||
-    quickTargetDate.value || quickReminderDate.value || quickType.value !== 'default';
-  if (dirty && !window.confirm('放弃尚未保存的快速记录？')) return;
+  const original = inlineDraft.value;
+  if (localSaving.value || !original) return;
+  const dirty = !equal(quickSnapshot(), original) || quickTargetDate.value ||
+    quickReminderDate.value || quickType.value !== 'default';
+  if (dirty && !window.confirm('放弃弹窗内的修改，保留打开前的快速记录？')) return;
   clearQuickDraft();
+  title.value = original.title;
+  needProcessing.value = original.todo;
+  urgent.value = original.urgent;
+  quickTags.value = original.tags;
+  removedQuickTags.value = original.removed;
 }
 
 function clearQuickDraft() {
-  quickOpen.value = false;
+  inlineDraft.value = null;
   quickError.value = '';
   title.value = '';
   quickTags.value = []; removedQuickTags.value = []; tagPickerOpen.value = false;
@@ -798,12 +814,31 @@ async function confirmImport() {
         </div>
       </form>
     </section>
-    <div class="panel quick-entry">
-      <button type="button" class="quick-trigger" aria-haspopup="dialog" :disabled="!canEditLocal" @click="openQuick()">
-        <span aria-hidden="true">+</span> 快速记录
-      </button>
-      <button type="button" class="text-button more-toggle" aria-haspopup="dialog" :disabled="!canEditLocal" @click="openQuick(true)">更多选项</button>
-    </div>
+    <form class="panel quick-entry" @submit.prevent="addTask">
+      <div class="quick-heading">
+        <label for="task-title">快速记录</label>
+        <QuickHelp>默认存入随笔，勾选“录入待办”后存入待办。</QuickHelp>
+        <button type="button" class="text-button quick-tag-entry" aria-haspopup="dialog"
+          :disabled="!canEditLocal" @click="openQuick(true)">标签</button>
+      </div>
+      <input id="task-title" v-model="title" maxlength="150" placeholder="记录一下..." :disabled="!canEditLocal">
+      <div v-if="selectedQuickTags.length" class="quick-tag-selection" aria-label="本次记录标签">
+        <button v-for="tag in selectedQuickTags" :key="tag" type="button" class="secondary"
+          :aria-label="'移除标签 ' + tag" :disabled="!canEditLocal" @click="removeQuickTag(tag)">#{{ tag }} ×</button>
+      </div>
+      <div class="quick-entry-actions">
+        <div class="quick-options">
+          <label><input v-model="needProcessing" :disabled="!canEditLocal" type="checkbox">录入待办</label>
+          <label v-if="needProcessing"><input v-model="urgent" :disabled="!canEditLocal" type="checkbox">急需处理</label>
+        </div>
+        <div class="quick-submit">
+          <button type="button" class="text-button more-toggle" aria-haspopup="dialog"
+            :disabled="!canEditLocal" @click="openQuick()">更多选项</button>
+          <button type="submit" :disabled="!canEditLocal">记录</button>
+        </div>
+      </div>
+      <p v-if="quickError && !quickOpen && quickError !== message" role="alert" class="error">{{ quickError }}</p>
+    </form>
     <ProjectCard v-if="quickOpen && !projectSource" title="快速记录" focus-input :request-close="requestQuickClose">
       <template #hint>
         <QuickHelp below>{{ quickType === 'default' ? '默认存入随笔；勾选“录入待办”后存入待办。' : '勾选“优先处理”会为所选分类的事项添加优先处理标记。' }}</QuickHelp>
@@ -811,10 +846,10 @@ async function confirmImport() {
       <!-- v-model 维护输入草稿；submit.prevent 阻止浏览器刷新页面，保存流程由 addTask 接管。 -->
       <form class="quick-form" @submit.prevent="addTask">
         <div class="quick-heading">
-          <label for="task-title">记录内容<span v-if="quickTypeLabel"> · {{ quickTypeLabel }}</span></label>
+          <label for="quick-dialog-title">记录内容<span v-if="quickTypeLabel"> · {{ quickTypeLabel }}</span></label>
           <button type="button" class="text-button quick-tag-entry" :aria-expanded="tagPickerOpen" @click="tagPickerOpen = !tagPickerOpen">标签</button>
         </div>
-        <input id="task-title" v-model="title" maxlength="150" placeholder="记录一下..." :disabled="!canEditLocal">
+        <input id="quick-dialog-title" v-model="title" maxlength="150" placeholder="记录一下..." :disabled="!canEditLocal">
         <div v-if="selectedQuickTags.length" class="quick-tag-selection" aria-label="本次记录标签"><button v-for="tag in selectedQuickTags" :key="tag" type="button" class="secondary" :aria-label="'移除标签 ' + tag" @click="removeQuickTag(tag)">#{{ tag }} ×</button></div>
         <QuickTagPicker v-if="tagPickerOpen" :available="availableProjectTags" :selected="selectedQuickTags" @select="selectQuickTag" />
         <div v-if="showMoreOptions" class="more-options">
