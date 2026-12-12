@@ -183,7 +183,8 @@ input:focus, select:focus { border-color: var(--primary); }
 /* 中间列允许缩到 0，再让长名称换行；否则 Grid 默认最小宽度可能把窄屏撑出横向滚动。 */
 .todo-row { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line-1); }
 .todo-summary { grid-area:1 / 2; min-width:0; }
-.todo-row > .item-pin-slot { grid-area:1 / 3; }
+.todo-row:has(> .pin-control) { grid-template-columns:44px minmax(0,1fr) auto; }
+.todo-row > .pin-control, .todo-row > .item-pin-slot { grid-area:1 / 3; }
 .todo-check { grid-area:1 / 1; display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
 .todo-row input { margin: 0; }
 .todo-title { width:100%; min-width: 0; padding: 4px 0; text-align: left; background: transparent; color: inherit; white-space: normal; overflow-wrap: anywhere; }
@@ -311,6 +312,9 @@ footer { margin-top: 28px; font-size: 13px; line-height: 1.7; }
 .footer-label { display:inline-flex; align-items:center; gap:4px; flex:none; }
 .footer-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:6px; }
 .footer-actions > button { min-height:44px; border-radius:8px; padding:0 9px; font-size:13px; background:var(--secondary-1); color:var(--primary); }
+.workbench-links { display:flex; justify-content:center; gap:24px; margin-top:12px; }
+.workbench-links a { display:inline-flex; align-items:center; min-height:44px; color:var(--muted); text-underline-offset:3px; }
+.workbench-links a:hover, .workbench-links a:focus-visible { color:var(--primary); }
 .workbench-footer input[hidden] { display:none; }
 .workbench-footer .cloud-connection { margin-top:12px; }
 .project-marks { display:flex; align-items:center; gap:6px; }
@@ -323,7 +327,20 @@ button,input,select,textarea { font-family:inherit; }
 .theme-options { margin-left:auto; }
 .theme-options button { white-space:nowrap; }
 .workbench-footer .theme-options button[aria-pressed=true] { background:var(--primary); color:var(--primary-ink); }
-.completed-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:12px; }
+.completed-actions { display:flex; justify-content:flex-end; margin-top:12px; }
+.completed-section :is(.completed-actions, .detail-actions, .form-buttons),
+.project-detail.is-completed .form-buttons {
+  flex-wrap:nowrap;
+  gap:6px;
+}
+.completed-section :is(.completed-actions, .detail-actions, .form-buttons) button,
+.project-detail.is-completed .form-buttons button {
+  min-height:36px;
+  padding:5px 9px;
+  font-size:13px;
+  line-height:1.35;
+  white-space:nowrap;
+}
 button { color:var(--primary-ink); }
 .secondary, .footer-actions > button { color:var(--button-ink); }
 input:not([type=checkbox]), select, .project-edit textarea { background:var(--input); }
@@ -344,15 +361,15 @@ input:not([type=checkbox]), select, .project-edit textarea { background:var(--in
 .tag-rule-list span { min-width:0; overflow-wrap:anywhere; }
 .tag-rule-list button { min-height:44px; flex:none; }
 
-/* 收藏入口占独立右列；已完成排序不复用未完成的置顶规则。 */
+/* 项目标题右侧为置顶或已完成收藏保留独立列。 */
 .todo-row > .favorite-slot { grid-area:1 / 3; }
-.project-dialog .project-field-row.has-favorite { grid-template-columns:100px minmax(0,1fr) 44px; }
-.project-field-row.has-favorite > .favorite-slot { grid-column:3; grid-row:1; }
-.project-dialog .has-favorite .project-field-editor { grid-column:2; }
+.project-dialog .project-field-row.has-action { grid-template-columns:100px minmax(0,1fr) auto; }
+.project-field-row.has-action > :is(.favorite-slot, .pin-control) { grid-column:3; grid-row:1; }
+.project-dialog .has-action .project-field-editor { grid-column:2; }
 @media (max-width:480px) {
-  .project-dialog .project-field-row.has-favorite { grid-template-columns:minmax(0,1fr) 44px; }
-  .project-field-row.has-favorite > .favorite-slot { grid-column:2; grid-row:1; }
-  .project-dialog .has-favorite .project-field-value, .project-dialog .has-favorite .project-field-editor { grid-column:1; }
+  .project-dialog .project-field-row.has-action { grid-template-columns:minmax(0,1fr) auto; }
+  .project-field-row.has-action > :is(.favorite-slot, .pin-control) { grid-column:2; grid-row:1; }
+  .project-dialog .has-action .project-field-value, .project-dialog .has-action .project-field-editor { grid-column:1; }
 }
 
 /* 日期提醒颜色与定位高亮独立；定位计时器不移除提醒状态。 */

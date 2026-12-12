@@ -26,7 +26,7 @@ const time = stamp => new Date(stamp).toLocaleString();
         <div><strong>{{ name(item) }}</strong><p class="empty">{{ labels[item.type] }} · {{ time(item.trashedAt) }}</p></div>
         <div class="form-buttons">
           <button type="button" class="secondary" @click="selected = item.id">查看</button>
-          <button type="button" class="secondary" :disabled="!canEdit" @click="emit('restore', item.id)">恢复</button>
+          <button type="button" class="secondary" :disabled="!canEdit" @click="emit('restore', item.id, item.trashedAt)">恢复</button>
         </div>
       </article>
     </div>
@@ -49,7 +49,7 @@ const time = stamp => new Date(stamp).toLocaleString();
         </details>
       </template>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <div class="form-buttons"><button type="button" :disabled="!canEdit" @click="emit('restore', detail.id)">恢复</button></div>
+      <div class="form-buttons"><button type="button" :disabled="!canEdit" @click="emit('restore', detail.id, detail.trashedAt)">恢复</button></div>
     </ProjectCard>
   </section>
 </template>

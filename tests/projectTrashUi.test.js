@@ -353,4 +353,47 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   assert.equal(deck().querySelectorAll('.day-face').length,1);
   await seedStack(0);
   assert.match(document.querySelector('.date-section .empty').textContent,/还没有重要日/);
+
+  // 故意用同名、存储顺序和显示顺序相反的记录，逐次从本机事务核对真实目标。
+  const far = createImportantDate('同名日期','2050-03-31');
+  const near = createImportantDate('同名日期','2050-03-01');
+  const first = {...createTodo('同名待办',false), rank:1};
+  const second = {...createTodo('同名待办',false), rank:2};
+  const state = await store.read();
+  snapshot.value = await store.save({schemaVersion:2,items:[far,near,second,first]},state.revision);
+  await wait(()=>row(near.id) && row(first.id));
+  assert.equal(front().id, 'item-'+near.id);
+  row(far.id).querySelector('.day-name').click();
+  await tick();
+  row(far.id).querySelector('.pin-control').click();
+  await wait(()=>front().id === 'item-'+far.id);
+  assert.deepEqual((await store.read()).data.items.find(item=>item.id===near.id),near);
+  row(far.id).querySelector('.pin-control').click();
+  await wait(()=>front().id === 'item-'+near.id);
+  button('删除',row(far.id)).click();
+  await wait(()=>!row(far.id));
+  assert.deepEqual((await store.read()).data.items.find(item=>item.id===near.id),near);
+
+  row(second.id).querySelector('.todo-title').click();
+  await wait(()=>row(second.id).querySelector('.pin-control'));
+  row(second.id).querySelector('.pin-control').click();
+  await wait(()=>document.querySelector('.ordinary-item') === row(second.id));
+  assert.equal(row(second.id).querySelector('.pin-control').getAttribute('aria-pressed'),'true');
+  row(second.id).querySelector('.edit-button').click();
+  await tick();
+  set(row(second.id).querySelector('.ordinary-name-editor input'),'移动后编辑');
+  submit(row(second.id).querySelector('form'));
+  await wait(()=>row(second.id).querySelector('.todo-title').textContent.includes('移动后编辑'));
+  row(second.id).querySelector('input[type=checkbox]').click();
+  await wait(()=>!row(second.id));
+  const result = (await store.read()).data.items;
+  assert.deepEqual(result.find(item=>item.id===first.id),first);
+  assert.equal(result.find(item=>item.id===second.id).done,true);
+  assert.equal(result.find(item=>item.id===second.id).title,'移动后编辑');
+  const links = [...document.querySelectorAll('.workbench-links a')];
+  assert.deepEqual(links.map(link=>link.href),['','/issues'].map(path=>'https://github.com/ningle-42411164/personal-workbench'+path));
+  for (const link of links) {
+    assert.equal(link.target,'_blank');
+    assert.equal(link.rel,'noopener noreferrer');
+  }
 });

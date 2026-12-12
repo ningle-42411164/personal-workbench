@@ -18,6 +18,22 @@ import { toggleFavorite } from '../src/data/completedItems.js';
 const at = '2026-10-26T08:00:00.000Z';
 const data = items => ({ schemaVersion: 2, items });
 
+test('列表操作在本地修订号相同但目标绑定版本过期时中止', async t => {
+  const s = setup(t);
+  await s.store.read();
+  await s.store.setEnabled(true);
+  const todo = createTodo('版本校验', false, at);
+  await add(s.store, todo);
+  const pending = await s.store.read();
+  await s.engine.run();
+  const synced = await s.store.read();
+  assert.equal(synced.revision, pending.revision);
+  assert.notEqual(synced.bindings[todo.id].version, pending.bindings[todo.id].version);
+  const expectedVersions = new Map([[todo.id, pending.bindings[todo.id].version]]);
+  await assert.rejects(s.store.save(data([toggleTodo(todo)]), pending.revision, { expectedVersions }), /同步版本已变化/);
+  assert.deepEqual((await s.store.read()).data, synced.data);
+});
+
 test('收藏通过严格 REST 同步跨端保留，旧队列不覆盖新收藏，项目更新保留收藏且不新增收藏历史', async t => {
   const s=setup(t);await s.store.read();await s.store.setEnabled(true);
   const project=updateProject(createProject('收藏跨端项目',{},at),{status:'done'},at);

@@ -2,6 +2,8 @@
 import { nextTick, ref, onBeforeUnmount } from 'vue';
 import ReminderEditor from './ReminderEditor.vue';
 import {activeReminder,canEditReminder} from '../data/reminders.js';
+import PinButton from './PinButton.vue';
+import ItemDate from './ItemDate.vue';
 import PinnedMark from './PinnedMark.vue';
 import FavoriteStar from './FavoriteStar.vue';
 import { renameItem } from '../data/workbenchData.js';
@@ -13,8 +15,9 @@ const props = defineProps({
   ellipsis: { type: Boolean, default: false },
   saveItem: { type: Function, required: true },
   saveFavorite: Function,
+  today: Date,
 });
-const emit = defineEmits(['expand', 'complete', 'delete', 'editing', 'return-note']);
+const emit = defineEmits(['expand', 'complete', 'delete', 'editing', 'return-note', 'pin']);
 const editing = ref(false);
 const draft = ref('');
 const inputControl = ref(null);
@@ -62,15 +65,18 @@ onBeforeUnmount(() => emit('editing', props.item.id, null));
   <div class="todo-row ordinary-item" :class="{ 'reminder-active':activeReminder(item), completed: item.done, 'converted-note': item.convertedToId }">
     <!-- 行本身不绑定完成或展开；各控件独立响应，也保留页面原有的卡片外关闭行为。 -->
     <label class="todo-check">
-      <input type="checkbox" :checked="Boolean(item.done)" :disabled="!canEdit || editing || dateEditing" :aria-label="`${item.done ? '恢复' : '完成'} ${item.title}`" @change.stop="emit('complete')">
+      <input type="checkbox" :checked="Boolean(item.done)" :disabled="!canEdit || editing || dateEditing" :aria-label="`${item.done ? '恢复' : '完成'} ${item.title}`" @click.prevent.stop="emit('complete')">
     </label>
     <div class="todo-summary">
       <button type="button" class="todo-title" :disabled="saving" :aria-expanded="expanded" @click="toggleDetail">
         <span :class="{ 'note-struck': item.convertedToId }">{{ item.title }}</span><span v-if="item.urgent" class="urgent-mark inline-urgent">急需处理</span><span v-for="tag in item.tags" :key="tag" class="project-user-tag">#{{ tag.replace(/^#+/, '') }}</span><span v-if="item.convertedToId" class="recorded-mark">已录入</span><span v-if="ellipsis" class="more-ellipsis" aria-hidden="true">……</span><time v-if="expanded" class="todo-created" :datetime="item.createdAt">（创建于 {{ formatTime(item.createdAt) }}）</time><time v-if="item.done" class="todo-created" :datetime="item.completedAt">（完成于 {{ formatTime(item.completedAt) }}）</time>
       </button>
+      <ItemDate v-if="!item.done" :item="item" :today="today" />
       <div v-if="item.priority === true" class="todo-status"><span v-if="item.priority === true" class="urgent-mark">优先处理</span></div>
     </div>
     <FavoriteStar v-if="item.done && expanded" :item="item" :disabled="!canEdit || editing || dateEditing || saving" :save-favorite="saveFavorite" />
+    <PinButton v-else-if="!item.done && expanded" :item="item"
+      :disabled="!canEdit || editing || dateEditing || saving" @pin="emit('pin', $event)" />
     <PinnedMark v-else-if="!item.done" :item="item" />
     <div v-if="expanded" class="todo-detail">
       <form v-if="editing" class="ordinary-name-editor" @submit.prevent="saveName">

@@ -115,6 +115,10 @@ export function createSyncStore({ indexedDB, storage, name = 'personal-workbench
       validateWorkbenchData(data);
       const saved = await transact(state => {
         expected(state, revision);
+        // 同步确认可能只推进绑定版本，事项内容和本机 revision 均未变化。
+        for (const [id, version] of options.expectedVersions ?? []) {
+          if (state.bindings[id]?.version !== version) throw new Error('事项同步版本已变化，请核对后重试。');
+        }
         if (importing && Object.keys(state.bindings).length) throw new Error('已有同步记录，不能用整份备份覆盖。请保留备份，先完成首次纳入/冲突核对。');
         const oldIds = new Set(state.data.items.map(item => item.id));
         const previous = state.data;

@@ -19,6 +19,7 @@ import LaunchSplash from './components/LaunchSplash.vue';
 import ImportantDateForm from './components/ImportantDateForm.vue';
 import ImportantDateDeck from './components/ImportantDateDeck.vue';
 import SuccessMessages from './components/SuccessMessages.vue';
+import ItemDate from './components/ItemDate.vue';
 import PinnedMark from './components/PinnedMark.vue';
 import SyncSymbol from './components/SyncSymbol.vue';
 import QuickHelp from './components/QuickHelp.vue';
@@ -119,7 +120,8 @@ const quickTypes = [
 ];
 const routineTitle = ref('');
 const showRoutineForm = ref(false);
-const editingRoutineId = ref(null);
+const editingRoutine = ref(null);
+const editingRoutineId = computed(() => editingRoutine.value?.id);
 const importantTitle = ref('');
 const importantTargetDate = ref('');
 const showImportantForm = ref(false);
@@ -367,7 +369,9 @@ async function toggleSort(type) {
   else expandedCategories.value[type]=true;
 }
 function sortRows(type){return type==='project'?projects.value:type==='todo'?openTodos.value:type==='importantDate'?importantDates.value:categoryItems(type);}
-async function moveRow(rows,from,to) {
+async function moveRow(rows, id, to) {
+  const from = rows.findIndex(row => row.id === id);
+  if (from < 0 || !sorting.value) return;
   if (!equal(rows,sortRows(sorting.value))) {message.value='列表已变化，请按最新顺序重新拖动。';return;}
   try {
     const rank = moveRank(rows, from, to);
@@ -376,12 +380,26 @@ async function moveRow(rows,from,to) {
     if (await saveTasks(items, {source:'ui',kind:'move',id:rows[from].id,category:sorting.value,session:sortSession})) notify('排序已更新');
   } catch (error) { message.value = error.message; }
 }
-async function pinRow(item) {
+// 列表顺序、分类和同步状态都可能在点击前发生变化。只写回仍与显示快照一致的记录。
+function currentItem(expected) {
+  const item = personalItems.value.find(row => row.id === expected?.id);
+  if (item && equal(item, expected)) return item;
+  message.value = '事项已变化，请核对最新内容后重试。';
+  return null;
+}
+
+async function pinRow(expected) {
+  const item = currentItem(expected);
+  if (!item || isCompletedItem(item) || item.type === 'routine') return false;
   const next = togglePin(item);
   next.rank = frontRank(personalItems.value, next);
-  if (await saveTasks(workbenchData.value.items.map(row => row.id === item.id ? next : row))) notify(next.pinned ? '已置顶' : '已取消置顶');
+  const saved = await saveTasks(workbenchData.value.items.map(row => row.id === item.id ? next : row));
+  if (saved) notify(next.pinned ? '已置顶' : '已取消置顶');
+  return saved;
 }
-async function sendBack(id) {
+async function sendBack(item) {
+  if (!currentItem(item)) return;
+  const { id } = item;
   if (await saveTasks(returnTodo(workbenchData.value.items, id))) {
     selectedTodoId.value = null;
     notify('已退回随笔');
@@ -460,11 +478,22 @@ async function saveTasks(nextTasks, localAction) {//nextTasks是这个函数接�
   if (!canEditLocal.value) return false;
   localSaving.value = true;
   try {
-    const previousIds = new Set(workbenchData.value.items.map(item => item.id));
-    const items = nextTasks.map(item => !previousIds.has(item.id) && item.type !== 'routine' && item.rank === undefined
+    const previous = new Map(workbenchData.value.items.map(item => [item.id, item]));
+    const expectedVersions = new Map();
+    for (const item of nextTasks) {
+      if (previous.has(item.id) && previous.get(item.id) !== item) {
+        expectedVersions.set(item.id, syncSnapshot.value?.bindings?.[item.id]?.version);
+      }
+    }
+    const items = nextTasks.map(item => !previous.has(item.id) && item.type !== 'routine' && item.rank === undefined
       ? {...item,rank:frontRank(nextTasks,item)} : item);
     const nextData = { ...workbenchData.value, items };
-    const saved = await sync.save(nextData, localRevision, {localAction,reminderNow:new Date().toISOString(),skipReminderIds:Object.keys(editingOrdinary.value).filter(id=>equal(nextTasks.find(item=>item.id===id),workbenchData.value.items.find(item=>item.id===id)))});//仍保存完整 v2 内容，队列存放在独立元数据中。
+    const skipReminderIds = Object.keys(editingOrdinary.value).filter(id =>
+      equal(nextTasks.find(item => item.id === id), previous.get(id)));
+    // 仍保存完整 v2 内容，队列存放在独立元数据中。
+    const saved = await sync.save(nextData, localRevision, {
+      localAction, expectedVersions, reminderNow: new Date().toISOString(), skipReminderIds,
+    });
     workbenchData.value = saved.data; localRevision = saved.revision;//事务成功后再更新页面
     message.value = '';
     celebrationEffects.value?.accept(saved.localEffects);
@@ -544,9 +573,10 @@ function openNoteDetails(item) {
   conversionDate.value = '';
 }
 
-async function saveNoteConversion() {
+async function saveNoteConversion(item) {
+  if (selectedNoteId.value !== item.id || !currentItem(item)) return;
   try {
-    const nextItems = moveNote(workbenchData.value.items, selectedNoteId.value, conversionType.value, conversionDate.value);
+    const nextItems = moveNote(workbenchData.value.items, item.id, conversionType.value, conversionDate.value);
     const targetType = conversionType.value;
     if (await saveTasks(nextItems)) {
       selectedNoteId.value = null;
@@ -558,10 +588,10 @@ async function saveNoteConversion() {
 }
 
 //切换完成状态，id 是操作目标传进来的参数
-async function toggleTask(id) {
-  // map 保留非目标记录，只按稳定 ID 更新目标；完成时间由 toggleTodo 与 done 一起计算。
-  const item = workbenchData.value.items.find(row => row.id === id);
-  if (!item || item.trashedAt || !COMPLETABLE_TYPES.includes(item.type)) return;
+async function toggleTask(expected) {
+  const item = currentItem(expected);
+  if (!item || !COMPLETABLE_TYPES.includes(item.type)) return;
+  const { id } = item;
   const next = toggleTodo(item);
   if (await saveTasks(workbenchData.value.items.map(row => row.id === id ? next : row), {source:'ui',kind:'complete',id})) completedMessage(next, next.done);
 }
@@ -594,12 +624,13 @@ async function saveOrdinaryItem(nextItem, editingBase) {
 }
 
 // 项目详情只负责生成新记录；沿用页面的“先写入、后更新”保存顺序。
-async function saveProject(nextProject) {
+async function saveProject(nextProject, expected) {
   // find 确认原项目仍存在；详情组件提出新值，由父组件统一负责实际持久化。
-  const previous = workbenchData.value.items.find(item => item.id === nextProject.id && item.type === 'project' && !item.trashedAt);
+  const previous = currentItem(expected);
+  if (!previous || previous.id !== nextProject.id || previous.type !== 'project') return false;
   if (equal(previous,nextProject)) return true;
-  if (previous) nextProject = {...nextProject,rank:frontRank(personalItems.value,nextProject)};
-  if (!previous || !await saveTasks(workbenchData.value.items.map(item => item.id === nextProject.id ? nextProject : item), {source:'ui',kind:'complete',id:nextProject.id})) return false;
+  nextProject = {...nextProject,rank:frontRank(personalItems.value,nextProject)};
+  if (!await saveTasks(workbenchData.value.items.map(item => item.id === nextProject.id ? nextProject : item), {source:'ui',kind:'complete',id:nextProject.id})) return false;
   if (previous.status !== nextProject.status && (previous.status === 'done' || nextProject.status === 'done')) completedMessage(nextProject, nextProject.status === 'done');
   else if (previous.status !== 'paused' && nextProject.status === 'paused') notify('项目已暂停');
   else if (previous.status === 'paused' && nextProject.status === 'active') notify('项目已恢复进行中');
@@ -608,7 +639,7 @@ async function saveProject(nextProject) {
 }
 
 function openRoutineForm(item = null) {
-  editingRoutineId.value = item?.id ?? null;
+  editingRoutine.value = item;
   routineTitle.value = item?.title ?? '';
   showRoutineForm.value = true;
 }
@@ -616,15 +647,12 @@ function openRoutineForm(item = null) {
 function requestRoutineClose(){if(editingRoutineId.value){void saveRoutine();return;}if(!routineTitle.value || window.confirm('放弃尚未保存的日常事项？'))closeRoutineForm();}
 function closeRoutineForm() {
   showRoutineForm.value = false;
-  editingRoutineId.value = null;
+  editingRoutine.value = null;
   routineTitle.value = '';
 }
 
 async function saveRoutine() {
-  if (editingRoutineId.value && !personalItems.value.some(item => item.id === editingRoutineId.value)) {
-    message.value = '此事项已移出日常持续，输入保留。';
-    return;
-  }
+  if (editingRoutine.value && !currentItem(editingRoutine.value)) return;
   if (!routineTitle.value.trim()) { message.value = '请先填写日常持续事项。'; return; }
   const nextItems = editingRoutineId.value
     ? workbenchData.value.items.map(item => {
@@ -641,13 +669,14 @@ async function saveRoutine() {
   }
 }
 
-async function deleteRoutine(id) {
-  if (await deleteItem(id)) closeRoutineForm();
+async function deleteRoutine(item) {
+  if (await deleteItem(item)) closeRoutineForm();
 }
 
-async function deleteItem(id) {
-  const item = personalItems.value.find(candidate => candidate.id === id);
+async function deleteItem(expected) {
+  const item = currentItem(expected);
   if (!item || !canEditLocal.value) return false;
+  const { id } = item;
   const typeLabel = { todo: '待办', note: '随笔', routine: '日常持续', importantDate: '重要日', project: '项目', waiting: '等待中', creation: '娱乐/创作', shopping: '购物' }[item.type];
   if (!window.confirm(`将${typeLabel}“${item.title}”移入已删除？之后可以恢复。`)) return false;
   const trashedAt = new Date().toISOString();
@@ -791,7 +820,7 @@ async function confirmImport() {
         <label for="routine-title">名称</label>
         <input id="routine-title" v-model="routineTitle" maxlength="150" placeholder="添加一条日常提醒" :disabled="!canEditLocal">
         <div class="form-buttons">
-          <button v-if="editingRoutineId" type="button" class="text-button danger delete-button" :disabled="!canEditLocal" @click="deleteRoutine(editingRoutineId)">删除</button>
+          <button v-if="editingRoutineId" type="button" class="text-button danger delete-button" :disabled="!canEditLocal" @click="deleteRoutine(editingRoutine)">删除</button>
           <button type="button" class="secondary" @click="requestRoutineClose">取消</button>
           <button :disabled="!canEditLocal">保存</button>
         </div>
@@ -836,9 +865,9 @@ async function confirmImport() {
         <SortToggle :active="sorting === 'importantDate'" @click="toggleSort('importantDate')" />
         <button class="mini-add" aria-label="添加重要日" @click="showImportantForm ? closeImportantForm() : showImportantForm=true">{{showImportantForm ? '×' : '+'}}</button>
       </div>
-      <SortList v-if="sorting === 'importantDate'" :items="importantDates" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
+      <SortList :can-edit="canEditLocal" v-if="sorting === 'importantDate'" :items="importantDates" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
       <ImportantDateDeck ref="dateDeck" v-else :highlighted="highlighted" :items="importantDates" :today="today"
-        :can-edit="canEditLocal" @delete="deleteItem" @edit="openImportantEdit" />
+        :can-edit="canEditLocal" @delete="deleteItem" @edit="openImportantEdit" @pin="pinRow" />
       <ImportantDateForm v-if="showImportantForm" prefix="important" v-model:title="importantTitle"
         v-model:target-date="importantTargetDate" :can-edit="canEditLocal" @save="addImportantDate" @cancel="closeImportantForm" />
       <ProjectCard v-if="importantEdit" title="编辑重要日" :request-close="closeImportantEdit">
@@ -860,8 +889,8 @@ async function confirmImport() {
         <div class="form-buttons"><button type="button" class="secondary" @click="openCategoryForm('todo')">取消</button><button :disabled="!canEditLocal">保存</button></div>
       </form>
       <p v-if="showOpenTodos && !openTodos.length" class="empty">这里暂时没有待办。</p>
-      <SortList v-if="sorting === 'todo'" :items="sortRows('todo')" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
-      <OrdinaryItem v-else v-for="(task, index) in visibleOpenTodos" :key="task.id" :id="'item-' + task.id" :class="{located:highlighted === task.id}" @return-note="sendBack(task.id)" :ref="el=>registerEditor(task.id,el)" :item="task" :can-edit="canEditLocal" :expanded="selectedTodoId === task.id" :ellipsis="!showOpenTodos && openTodos.length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(task)" @complete="toggleTask(task.id)" @delete="deleteItem(task.id)" />
+      <SortList :can-edit="canEditLocal" v-if="sorting === 'todo'" :items="sortRows('todo')" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
+      <OrdinaryItem v-else :today="today" @pin="pinRow" v-for="(task, index) in visibleOpenTodos" :key="task.id" :id="'item-' + task.id" :class="{located:highlighted === task.id}" @return-note="sendBack(task)" :ref="el=>registerEditor(task.id,el)" :item="task" :can-edit="canEditLocal" :expanded="selectedTodoId === task.id" :ellipsis="!showOpenTodos && openTodos.length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(task)" @complete="toggleTask(task)" @delete="deleteItem(task)" />
     </section>
 
     <template v-for="category in [categories[0], {type: 'project'}, ...categories.slice(1)]" :key="category.type">
@@ -872,12 +901,13 @@ async function confirmImport() {
         <button type="button" class="mini-add" :disabled="!canEditLocal" aria-label="添加项目" @click="openProjectCreate('category')">+</button>
       </div>
       <p v-if="showProjects && !projects.length" class="empty">还没有项目</p>
-      <SortList v-if="sorting === 'project'" :items="sortRows('project')" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
+      <SortList :can-edit="canEditLocal" v-if="sorting === 'project'" :items="sortRows('project')" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
       <article v-else v-for="(item, index) in visibleProjects" :key="item.id" :id="'item-' + item.id" class="category-row" :class="{paused:item.status==='paused',located:highlighted === item.id}">
         <div class="project-heading-row">
           <div class="item-line"><button type="button" class="category-title project-list-trigger" :aria-label="item.title ? undefined : '打开空名称项目详情'" :aria-expanded="selectedProjectId === item.id" @click="toggleProjectDetails(item.id)">{{ item.title }}<span v-for="tag in item.tags" :key="tag" class="project-user-tag">#{{ tag.replace(/^#+/, '') }}</span><span v-if="!showProjects && projects.length > 2 && index === 1" class="more-ellipsis" aria-hidden="true">……</span></button><span v-if="item.priority === true" class="urgent-mark item-status">优先处理</span></div>
           <div class="project-marks"><span v-if="item.status === 'paused'" class="paused-label">暂停中</span><PinnedMark :item="item" /></div>
         </div>
+        <ItemDate :item="item" :today="today" />
         <p class="project-next-step">{{ item.nextStep }}</p>
       </article>
     </section>
@@ -894,9 +924,9 @@ async function confirmImport() {
         <div class="form-buttons"><button type="button" class="secondary" @click="openCategoryForm(category.type)">取消</button><button :disabled="!canEditLocal">保存</button></div>
       </form>
       <p v-if="!categoryItems(category.type).length" class="empty">{{ category.type === 'note' ? '随手记下的内容会出现在这里。' : `还没有${category.label}记录。` }}</p>
-      <SortList v-if="sorting === category.type" :items="sortRows(category.type)" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
-      <OrdinaryItem v-else v-for="(item, index) in visibleCategoryItems(category.type)" :key="item.id" :id="'item-' + item.id" :class="{located:highlighted === item.id}" :ref="el=>registerEditor(item.id,el)" :item="item" :can-edit="canEditLocal" :expanded="item.type === 'note' ? selectedNoteId === item.id : selectedDetailId === item.id" :ellipsis="!expandedCategories[category.type] && categoryItems(category.type).length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(item)" @complete="toggleTask(item.id)" @delete="deleteItem(item.id)">
-        <form v-if="selectedNoteId === item.id && !item.convertedToId" class="conversion-form" @submit.prevent="saveNoteConversion">
+      <SortList :can-edit="canEditLocal" v-if="sorting === category.type" :items="sortRows(category.type)" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
+      <OrdinaryItem v-else :today="today" @pin="pinRow" v-for="(item, index) in visibleCategoryItems(category.type)" :key="item.id" :id="'item-' + item.id" :class="{located:highlighted === item.id}" :ref="el=>registerEditor(item.id,el)" :item="item" :can-edit="canEditLocal" :expanded="item.type === 'note' ? selectedNoteId === item.id : selectedDetailId === item.id" :ellipsis="!expandedCategories[category.type] && categoryItems(category.type).length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(item)" @complete="toggleTask(item)" @delete="deleteItem(item)">
+        <form v-if="selectedNoteId === item.id && !item.convertedToId" class="conversion-form" @submit.prevent="saveNoteConversion(item)">
           <label :for="`convert-${item.id}`">转成</label>
           <select :id="`convert-${item.id}`" v-model="conversionType">
             <option value="todo">待办</option><option value="project">项目</option>
@@ -917,7 +947,7 @@ async function confirmImport() {
       <div v-if="showCompleted">
         <p v-if="!completedCount" class="empty">还没有已完成的事项。</p>
         <template v-for="item in visibleCompletedItems" :key="item.id">
-        <OrdinaryItem v-if="item.type !== 'project'" :id="'completed-' + item.id" :class="{ located:highlighted === item.id }" :ref="el=>registerEditor(item.id,el)" :item="item" :can-edit="canEditLocal" :expanded="selectedTodoId === item.id" :save-item="saveOrdinaryItem" :save-favorite="saveFavorite" @editing="protectOrdinary" @expand="expandOrdinary(item)" @complete="toggleTask(item.id)" @delete="deleteItem(item.id)" />
+        <OrdinaryItem v-if="item.type !== 'project'" :id="'completed-' + item.id" :class="{ located:highlighted === item.id }" :ref="el=>registerEditor(item.id,el)" :item="item" :can-edit="canEditLocal" :expanded="selectedTodoId === item.id" :save-item="saveOrdinaryItem" :save-favorite="saveFavorite" @editing="protectOrdinary" @expand="expandOrdinary(item)" @complete="toggleTask(item)" @delete="deleteItem(item)" />
         <article v-else :id="'completed-' + item.id" :class="{ located:highlighted === item.id }" class="category-row completed-project">
           <div class="project-heading-row">
             <div class="item-line"><button type="button" class="category-title project-list-trigger" :aria-label="item.title ? undefined : '打开已完成的空名称项目详情'" :aria-expanded="selectedProjectId === item.id" @click="toggleProjectDetails(item.id)">{{ item.title }}<span v-for="tag in item.tags" :key="tag" class="project-user-tag">#{{ tag.replace(/^#+/, '') }}</span></button><span v-if="item.priority === true" class="urgent-mark item-status">优先处理</span></div>
@@ -964,6 +994,10 @@ async function confirmImport() {
       <div class="footer-row"><span class="footer-label">成就馆</span><div class="footer-actions"><button type="button" aria-haspopup="dialog" @click="openAchievement()">查看</button></div></div>
       <p v-if="tagRulesError" class="error" role="alert">{{ tagRulesError }}</p>
       <GlobalSearch :items="personalItems" :message="searchMessage" @locate="locateSearch" />
+      <nav class="workbench-links" aria-label="项目与反馈">
+        <a href="https://github.com/ningle-42411164/personal-workbench" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+        <a href="https://github.com/ningle-42411164/personal-workbench/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
+      </nav>
     </footer>
     <AchievementHall v-if="achievementHallOpen" :archive="achievementArchive" :selected="selectedAchievement" @close="achievementHallOpen = false" @replay="celebrationEffects?.replay($event)" />
     <TagRuleSettings v-if="tagRulesOpen" :rules="tagRules" :available="availableProjectTags" :save-rules="saveTagRules" @close="tagRulesOpen = false" />
@@ -977,7 +1011,7 @@ async function confirmImport() {
       <p v-if="importError" class="error" role="alert">{{ importError }}</p>
       <div class="form-buttons"><button type="button" class="secondary" :disabled="importing" @click="cancelImport">取消</button><button type="button" :disabled="importBound || !canEditLocal || importing || readingImport || !pendingImport" @click="confirmImport">确认替换</button></div>
     </ProjectCard>
-    <ProjectDialog v-if="selectedProject" ref="projectDialog" :key="selectedProject.id" :project="selectedProject" :can-edit="canEditLocal" :available-tags="availableProjectTags" :save-project="saveProject" :save-favorite="saveFavorite" :delete-project="deleteItem" @close="selectedProjectId = null" />
+    <ProjectDialog v-if="selectedProject" @pin="pinRow" ref="projectDialog" :key="selectedProject.id" :project="selectedProject" :can-edit="canEditLocal" :available-tags="availableProjectTags" :save-project="saveProject" :save-favorite="saveFavorite" :delete-project="deleteItem" @close="selectedProjectId = null" />
   </main>
 </template>
 

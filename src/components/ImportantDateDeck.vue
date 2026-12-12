@@ -1,11 +1,12 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
+import PinButton from './PinButton.vue';
 import PinnedMark from './PinnedMark.vue';
 import ProjectCard from './ProjectCard.vue';
 import { daysUntil } from '../data/workbenchData.js';
 
 const props = defineProps({ items: Array, today: Date, canEdit: Boolean, highlighted: String });
-const emit = defineEmits(['delete', 'edit']);
+const emit = defineEmits(['delete', 'edit', 'pin']);
 const maxVisible = 7;
 const deck = ref(null), stage = ref(null);
 const selected = ref(null), detail = ref(null), showAll = ref(false);
@@ -64,11 +65,13 @@ function select(item) {
 }
 function selectPeek(item, event) {
   select(item);
+  detail.value = item.id;
   if (event.detail === 0) nextTick(() => stage.value?.querySelector('.day-face .day-name')?.focus({ preventScroll: true }));
 }
 function closeAll() { showAll.value = false; }
 function selectFromList(item) {
   select(item);
+  detail.value = item.id;
   closeAll();
 }
 defineExpose({
@@ -246,7 +249,7 @@ function guardClick(event) {
         <div v-if="!stacked || item.id === faceId" class="day-content" :class="{ expanded: detail === item.id }">
           <div class="day-summary">
             <button type="button" class="day-name" :aria-expanded="detail === item.id"
-              @click="detail = detail === item.id ? null : item.id"><span>{{ item.title }}</span></button>
+              @click="selected = item.id; detail = detail === item.id ? null : item.id"><span>{{ item.title }}</span></button>
             <time :datetime="item.targetDate">{{ item.targetDate }}</time>
             <div class="day-count">
               <small>{{ remaining(item) > 0 ? '还有' : remaining(item) < 0 ? '已过' : '今天' }}</small>
@@ -259,13 +262,15 @@ function guardClick(event) {
           </div>
           <div v-if="detail === item.id" class="day-actions">
             <button type="button" class="text-button" :disabled="!canEdit" @click="emit('edit', item)">编辑</button>
-            <button type="button" class="text-button danger" :disabled="!canEdit" @click="emit('delete', item.id)">删除</button>
+            <button type="button" class="text-button danger" :disabled="!canEdit" @click="emit('delete', item)">删除</button>
           </div>
         </div>
         <button v-else type="button" class="peek-select" :title="item.title" @click="selectPeek(item, $event)">
           <span>{{ item.title }}</span><time v-if="count === 3" :datetime="item.targetDate">{{ item.targetDate }}</time>
         </button>
-        <PinnedMark :item="item" />
+        <PinButton v-if="detail === item.id && (!stacked || item.id === faceId)" compact
+          :item="item" :disabled="!canEdit" @pin="emit('pin', item)" />
+        <PinnedMark v-else :item="item" />
       </article>
       <template v-if="stacked">
         <button type="button" class="prev" aria-label="上一个重要日" @click="step(-1)">
@@ -308,7 +313,7 @@ function guardClick(event) {
 .days { display:flex; align-items:baseline; gap:5px; color:var(--date-accent); font-size:.875rem; }
 .days b { font-size:2.125rem; line-height:1.2; }
 .day-face .project-user-tag { max-width:100%; white-space:normal; overflow-wrap:anywhere; }
-.date-tile > .item-pin-slot { position:absolute; top:0; right:0; }
+.date-tile > .item-pin-slot, .date-tile > .pin-control { position:absolute; top:0; right:0; }
 .day-deck:not(.stack) .day-name { max-width:calc(100% - 36px); }
 
 .pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }

@@ -1,8 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareRows, subgroup, moveRank, returnTodo } from '../src/data/itemOrder.js';
+import { compareRows, subgroup, moveRank, returnTodo, togglePin } from '../src/data/itemOrder.js';
 import { createNote, createProject, convertNote, validateWorkbenchData } from '../src/data/workbenchData.js';
 import { syncSchema, syncItem, patchProject } from '../services/workbench-api/src/domain.js';
+
+test('目标日、预计截止、开始和有效提醒按日历排序，同日才允许拖动', () => {
+  const rows = [
+    {id:'plain', rank:-100, dueDate:'旧备份无日期', reminder:{state:'stopped', date:'2001-01-01'}},
+    {id:'due', rank:-50, dueDate:'2030-03-05', startDate:'2029-01-01'},
+    {id:'start', rank:10, startDate:'2030-03-04'},
+    {id:'target', rank:5, targetDate:'2030-03-03'},
+    {id:'waiting', rank:2, reminder:{state:'scheduled', date:'2030-03-03'}},
+    {id:'past', rank:100, targetDate:'2000-12-31'},
+  ].sort(compareRows);
+  assert.deepEqual(rows.map(row => row.id), ['past','waiting','target','start','due','plain']);
+  assert.equal(moveRank(rows, 1, 3), null);
+  const moved = {...rows[1], ...moveRank(rows, 1, 2)};
+  assert.ok(compareRows(moved, rows[2]) > 0);
+  assert.ok(compareRows(moved, rows[3]) < 0);
+  assert.ok(compareRows(togglePin(rows[4]), rows[0]) < 0);
+});
+
+test('激活提醒按目标日优先，同日按进入时间，置顶可撤销', () => {
+  const todo = (id, date, enteredAt) => ({id, type:'todo', reminder:{state:'active',date,enteredAt}});
+  const later = todo('a','2030-01-03','2030-01-01');
+  const earlier = todo('b','2030-01-02','2030-01-02');
+  assert.ok(compareRows(earlier, later) < 0);
+  assert.ok(compareRows(togglePin(later), earlier) < 0);
+  assert.ok(compareRows(togglePin(togglePin(later)), earlier) > 0);
+});
 test('项目状态和置顶分组独立，拖动跨组失败且不会生成历史',()=>{
  const items=[['paused',false],['active',false],['paused',true],[null,true]].map(([status,pinned])=>({...createProject('夹具',{status}),pinned}));
  assert.deepEqual(items.sort(compareRows).map(subgroup),[0,1,2,3]);

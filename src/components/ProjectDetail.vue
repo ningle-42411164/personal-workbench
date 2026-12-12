@@ -3,6 +3,7 @@ import { computed, nextTick, reactive, ref, toRef } from 'vue';
 import { projectEditableFields } from '../data/workbenchData.js';
 import { normalizeUserTags } from '../data/userTags.js';
 import { createProjectEditor } from '../data/projectEditor.js';
+import PinButton from './PinButton.vue';
 import FavoriteStar from './FavoriteStar.vue';
 import HistoryBody from './HistoryBody.vue';
 
@@ -15,7 +16,7 @@ const props = defineProps({
   deleteProject: { type: Function, required: true },
   availableTags: { type: Array, default: () => [] },
 });
-const emit = defineEmits(['close']);
+const emit = defineEmits(['close', 'pin']);
 // 只编辑一个字段；切换或关闭先保存，失败保留字段和输入，只有主动取消才放弃。
 const editing = reactive({ field: null, draft: '', error: '', busy: false });
 const editingField = toRef(editing, 'field');
@@ -32,7 +33,7 @@ const error = toRef(editing, 'error');
 const editor = createProjectEditor({
   state: editing, getProject: () => props.project, canEdit: () => props.canEdit,
   async saveProject(next) {
-    const saved = await props.saveProject(next);
+    const saved = await props.saveProject(next, props.project);
     // 等父组件的新项目传回 props，再允许完成等后续操作，避免用旧值覆盖刚保存的字段。
     if (saved) await nextTick();
     return saved;
@@ -72,7 +73,7 @@ function saveField() {
 async function completeProject() { if (await editor.complete()) emit('close'); }
 async function removeProject() {
   if (!await editor.commit()) return;
-  if (await props.deleteProject(props.project.id)) emit('close');
+  if (await props.deleteProject(props.project)) emit('close');
 }
 defineExpose({ saveBeforeLeave: editor.commit });
 function displayValue(key) {
@@ -95,9 +96,9 @@ function formatTime(value) {
 
 <template>
   <!-- 详情内部点击不触发外壳遮罩关闭；所有关闭请求交给外壳先保存再离开。 -->
-  <div class="project-detail" @click.stop>
+  <div class="project-detail" :class="{ 'is-completed': project.status === 'done' }" @click.stop>
     <div class="project-fields">
-      <div v-for="field in fields" :key="field.key" class="project-field-row" :class="{'has-favorite':field.key === 'title' && project.status === 'done'}">
+      <div v-for="field in fields" :key="field.key" class="project-field-row" :class="{'has-action':field.key === 'title'}">
         <button type="button" class="project-field-label" :disabled="!canEdit || editing.busy" :aria-expanded="editingField === field.key" @click="beginEdit(field)">{{ field.label }}</button>
         <form v-if="editingField === field.key" class="project-field-editor project-edit" @submit.prevent="saveField">
           <input v-if="field.input === 'text' || field.input === 'date'" :ref="el => inputControl = el" v-model="draft" :type="field.input" :maxlength="field.key === 'title' ? 150 : undefined" :aria-label="field.label" :disabled="!canEdit || editing.busy">
@@ -113,6 +114,8 @@ function formatTime(value) {
           <div class="form-buttons"><button type="button" class="secondary" :disabled="editing.busy" @click="cancelEdit">取消</button><button :disabled="!canEdit || editing.busy">{{ editing.busy ? '正在保存…' : '保存' }}</button></div>
         </form>
         <button v-else type="button" class="project-field-value" :disabled="!canEdit || editing.busy" :aria-label="`编辑${field.label}`" @click="beginEdit(field)">{{ displayValue(field.key) }}<time v-if="field.key === 'status' && project.completedAt" :datetime="project.completedAt">（完成于 {{ formatTime(project.completedAt) }}）</time></button>
+        <PinButton v-if="field.key === 'title' && project.status !== 'done'" :item="project"
+          :disabled="!canEdit || editing.busy || !!editingField" @pin="emit('pin', project)" />
         <FavoriteStar v-if="field.key === 'title' && project.status === 'done'" :item="project" :disabled="!canEdit || editing.busy" :save-favorite="favoriteProject" />
       </div>
     </div>
