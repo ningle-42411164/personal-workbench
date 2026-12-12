@@ -74,11 +74,13 @@ onBeforeUnmount(() => emit('editing', props.item.id, null));
       <ItemDate v-if="!item.done" :item="item" :today="today" />
       <div v-if="item.priority === true" class="todo-status"><span v-if="item.priority === true" class="urgent-mark">优先处理</span></div>
     </div>
-    <FavoriteStar v-if="item.done && expanded" :item="item" :disabled="!canEdit || editing || dateEditing || saving" :save-favorite="saveFavorite" />
+    <FavoriteStar v-if="item.done" :item="item" :disabled="!canEdit || editing || dateEditing || saving" :save-favorite="saveFavorite" />
     <PinButton v-else-if="!item.done && expanded" :item="item"
       :disabled="!canEdit || editing || dateEditing || saving" @pin="emit('pin', $event)" />
     <PinnedMark v-else-if="!item.done" :item="item" />
-    <div v-if="expanded" class="todo-detail">
+    <button v-if="item.done" type="button" class="danger delete-button compact-action"
+      :disabled="!canEdit || saving" @click="emit('delete')">删除</button>
+    <div v-if="expanded && !item.done" class="todo-detail">
       <form v-if="editing" class="ordinary-name-editor" @submit.prevent="saveName">
         <input ref="inputControl" v-model="draft" aria-label="事项名称" maxlength="150" :disabled="!canEdit">
         <p v-if="error" class="error" role="alert">{{ error }}</p>

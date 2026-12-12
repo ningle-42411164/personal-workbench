@@ -25,6 +25,11 @@ export function orderDate(item) {
   const reminderDate = item.reminder?.state !== 'stopped' && item.reminder?.date;
   return [item.targetDate, item.dueDate, reminderDate, item.startDate].find(isCalendarDate) ?? '';
 }
+// 项目开始日期仅用于排序和详情，列表（含手动排序）不展示。
+export function listDate(item) {
+  if (item.type !== 'project') return orderDate(item);
+  return isCalendarDate(item.dueDate) ? item.dueDate : '';
+}
 export function dragGroup(item) {
   return subgroup(item) + ':' + orderDate(item);
 }

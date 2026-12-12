@@ -5,13 +5,24 @@ import ImportantDateForm from './ImportantDateForm.vue';
 import { typeLabels } from '../data/searchItems.js';
 import { createImportantDate, createNote, createRoutine, createSimpleItem, createTodo, isCalendarDate } from '../data/workbenchData.js';
 
-const props = defineProps({ type: String, canEdit: Boolean, saveItem: Function });
+const props = defineProps({ type: String, inline: Boolean, canEdit: Boolean, saveItem: Function });
 const emit = defineEmits(['close']);
 const label = typeLabels[props.type];
 const title = ref('');
 const targetDate = ref('');
 const error = ref('');
 const saving = ref(false);
+
+function onKey(event) {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    if (!saving.value) emit('close');
+  } else if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
+    event.preventDefault();
+    save();
+  }
+}
 
 function requestClose() {
   if (saving.value) return;
@@ -49,7 +60,14 @@ async function save() {
 </script>
 
 <template>
-  <ProjectCard :title="'新增' + label" focus-input :request-close="requestClose">
+  <form v-if="inline" class="inline-create" @submit.prevent="save" @keydown="onKey">
+    <input :id="'add-' + type" v-model="title" maxlength="150" :disabled="!canEdit || saving"
+      :aria-label="label + '内容'" :placeholder="'添加' + label" enterkeyhint="done">
+    <button :disabled="!canEdit || saving">保存</button>
+    <button type="button" class="secondary" :disabled="saving" @click="emit('close')">取消</button>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+  </form>
+  <ProjectCard v-else :sheet="type === 'importantDate'" :title="'新增' + label" focus-input :request-close="requestClose">
     <ImportantDateForm v-if="type === 'importantDate'" prefix="important"
       v-model:title="title" v-model:target-date="targetDate" :can-edit="canEdit && !saving"
       :error="error" @save="save" @cancel="requestClose" />

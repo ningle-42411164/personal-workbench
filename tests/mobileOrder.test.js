@@ -1,8 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareRows, subgroup, moveRank, returnTodo, togglePin } from '../src/data/itemOrder.js';
+import { listDate, compareRows, subgroup, moveRank, returnTodo, togglePin } from '../src/data/itemOrder.js';
 import { createNote, createProject, convertNote, validateWorkbenchData } from '../src/data/workbenchData.js';
 import { syncSchema, syncItem, patchProject } from '../services/workbench-api/src/domain.js';
+
+test('项目列表隐藏开始日期，保留截止日期和开始日期排序', () => {
+  const early = createProject('仅开始', {startDate:'2030-03-04'});
+  const later = createProject('有截止', {startDate:'2030-03-01',dueDate:'2030-03-05'});
+  assert.equal(listDate(early),'');
+  assert.equal(listDate({...early,dueDate:'旧日期'}),'');
+  assert.equal(listDate(later),'2030-03-05');
+  assert.ok(compareRows(early,later)<0);
+});
 
 test('目标日、预计截止、开始和有效提醒按日历排序，同日才允许拖动', () => {
   const rows = [

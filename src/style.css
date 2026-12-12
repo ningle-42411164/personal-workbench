@@ -128,7 +128,11 @@ body { margin: 0; }
 main { max-width: 740px; margin: auto; padding: 38px 20px 60px; }
 .page-status { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 3px 12px; margin: -12px 0 18px; color: var(--muted-1); font-size: 11px; line-height: 1.4; text-align: right; }
 header { position:relative; }
-header .eyebrow { padding-right:50px; display: block; color: var(--primary); font-size: 12px; font-weight: 600; letter-spacing: 1.8px; }
+.header-row { display:flex; gap:6px; align-items:center; margin-top:-12px; }
+.settings-trigger { flex:none; min-height:40px; padding:0 8px; font-size:14px; color:var(--primary); background:transparent; }
+.settings-trigger span { font:20px/1 sans-serif; vertical-align:middle; }
+.settings-trigger:hover, .project-disclosure:hover { background:var(--secondary-1); }
+header .eyebrow { flex:1; min-width:0; display: block; color: var(--primary); font-size: 12px; font-weight: 600; letter-spacing: .6px; }
 header h1 { font-size: clamp(30px, 6vw, 36px); line-height: 1.25; margin: 12px 0 0; color: var(--ink); }
 .empty, footer p, .hint { color: var(--muted); }
 .panel { background: var(--panel-1); border: 1px solid var(--line); border-radius: 16px; padding: 22px; margin-top: 20px; }
@@ -144,6 +148,10 @@ header h1 { font-size: clamp(30px, 6vw, 36px); line-height: 1.25; margin: 12px 0
 .quick-form .more-toggle { margin-right:auto; }
 .quick-form #quick-dialog-title { margin-top:0; }
 .item-create { margin-top:16px; }
+.inline-create { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:6px; align-items:center; margin:6px 0 10px; }
+.inline-create input:not([type=checkbox]) { scroll-margin-block:12px min(180px,30dvh); min-width:0; padding:8px; margin:0; font-size:16px; }
+.inline-create button { min-height:36px; padding:6px 10px; font-size:14px; white-space:nowrap; }
+.inline-create .error { grid-column:1/-1; margin:0; font-size:13px; }
 .project-dialog-body :is(.item-create, .quick-form, .date-form, .category-add-form) :is(input, textarea, select) { font-size:16px; }
 .project-dialog-body .project-tag-picker { min-width:0; }
 .project-dialog-body .project-choice-list label { min-width:0; overflow-wrap:anywhere; }
@@ -218,7 +226,15 @@ input:focus, select:focus { border-color: var(--primary); }
 .item-line .category-title { flex: 1 1 180px; min-width: 0; width: auto; margin: 0; }
 .item-status { align-self: flex-start; margin-left: auto; }
 .project-user-tag { display: inline-block; margin-left: 6px; color: var(--muted); font-size: 13px; font-weight: 400; }
-.completed-project { border-left: 2px solid var(--line-2); padding-left: 12px; }
+.completed-project, .todo-row.completed { display:grid; grid-template-columns:minmax(0,1fr) 44px auto; align-items:center; gap:4px; padding:4px 0; }
+.todo-row.completed { grid-template-columns:36px minmax(0,1fr) 44px auto; }
+.completed .todo-check { width:36px; }
+.completed-project .project-heading-row { grid-area:1 / 1; margin-bottom:0; }
+.completed-project .project-next-step { grid-area:2 / 1 / auto / -1; min-height:0; }
+.completed-project .project-next-step:empty { display:none; }
+.completed-project > .favorite-slot { grid-area:1 / 2; }
+.completed-project > .compact-action { grid-area:1 / 3; }
+.compact-action { flex:none; height:30px; padding:0 10px; font-size:13px; line-height:1; white-space:nowrap; }
 .completed-project .project-heading-row .category-title { color: var(--completed-project); }
 .project-detail { min-width: 0; margin-top: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); font-size: 13px; overflow-wrap: anywhere; }
 /* 原生顶层模态不占列表高度；动态视口限制卡片，长字段与历史在卡片内部滚动。 */
@@ -317,26 +333,46 @@ footer { margin-top: 28px; font-size: 13px; line-height: 1.7; }
 .category-row.paused .project-list-trigger,.category-row.paused .project-next-step{color:var(--completed)}
 .project-field-label,.project-field-value,.detail-actions button,.project-edit button{text-decoration:none}
 
-/* 页尾设置限定布局，不能把说明图标套成大按钮。 */
-.workbench-footer .footer-row { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:56px; border-bottom:1px solid var(--line); }
+/* 新建表单沿用原生 dialog，底部操作区随可视视口移动。 */
+/* 抽屉打开期间，原有的撤销和成就浮层不能截获保存按钮的点击。 */
+.create-sheet :is(.success-queue, .celebration-layer) { visibility:hidden; }
+.create-sheet .project-dialog-body { padding-bottom:0; scroll-padding-bottom:72px; }
+.create-sheet .project-edit, .create-sheet .date-form { margin:14px 0 0; border:none; padding:0; background:transparent; font-size:15px; }
+.create-sheet .form-buttons { position:sticky; bottom:0; padding:10px 0 max(12px,env(safe-area-inset-bottom)); background:var(--panel); border-top:1px solid var(--line); }
+.project-disclosure { display:flex; align-items:center; justify-content:space-between; width:100%; background:transparent; color:var(--primary); padding:8px 0; font-size:14px; }
+.project-options { padding-top:10px; }
+@media (max-width:480px) {
+  .project-dialog.create-sheet {
+    top:var(--card-bottom,100dvh); transform:translateY(-100%); width:100%;
+    max-height:min(85dvh, calc(var(--card-height,100dvh) - 8px));
+    border-radius:20px 20px 0 0; border-bottom:0;
+  }
+  .create-sheet .project-dialog-head { padding:6px 16px; }
+  .create-sheet .project-dialog-head .project-close { width:40px; height:40px; flex-basis:40px; }
+  @media (prefers-reduced-motion:no-preference) {
+    .create-sheet[open] { animation:sheet-enter .18s ease-out; }
+  }
+}
+@keyframes sheet-enter { from { transform:translateY(0); } }
+
+/* 设置弹窗与页脚 */
+.settings-list .footer-row { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:56px; border-bottom:1px solid var(--line); }
 .footer-label { display:inline-flex; align-items:center; gap:4px; flex:none; }
 .footer-actions { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:6px; }
 .footer-actions > button { min-height:44px; border-radius:8px; padding:0 9px; font-size:13px; background:var(--secondary-1); color:var(--primary); }
-.workbench-links { display:flex; justify-content:center; gap:24px; margin-top:12px; }
-.workbench-links a { display:inline-flex; align-items:center; min-height:44px; color:var(--muted); text-underline-offset:3px; }
+.workbench-footer { text-align:center; font-size:12px; line-height:1.9; color:var(--completed-1); }
+.workbench-links a { color:inherit; text-decoration:none; }
 .workbench-links a:hover, .workbench-links a:focus-visible { color:var(--primary); }
-.workbench-footer input[hidden] { display:none; }
-.workbench-footer .cloud-connection { margin-top:12px; }
 .project-marks { display:flex; align-items:center; gap:6px; }
 .paused-label { font-size:12px; line-height:1.4; padding:2px 6px; border-radius:5px; background:var(--secondary-4); color:var(--muted-8); white-space:nowrap; }
 button,input,select,textarea { font-family:inherit; }
 
-.workbench-footer p.error { color:var(--danger-1); }
+.settings-list p.error { color:var(--danger-1); }
 
-.workbench-footer .theme-row { flex-wrap:wrap; }
+.settings-list .theme-row { flex-wrap:wrap; }
 .theme-options { margin-left:auto; }
 .theme-options button { white-space:nowrap; }
-.workbench-footer .theme-options button[aria-pressed=true] { background:var(--primary); color:var(--primary-ink); }
+.settings-list .theme-options button[aria-pressed=true] { background:var(--primary); color:var(--primary-ink); }
 .completed-actions { display:flex; justify-content:flex-end; margin-top:12px; }
 .completed-section :is(.completed-actions, .detail-actions, .form-buttons),
 .project-detail.is-completed .form-buttons {

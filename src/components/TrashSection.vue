@@ -23,11 +23,14 @@ const time = stamp => new Date(stamp).toLocaleString();
     <div v-if="open">
       <p v-if="!items.length" class="empty">还没有已删除的事项。</p>
       <article v-for="item in items" :key="item.id" class="category-row trash-row">
-        <div><strong>{{ name(item) }}</strong><p class="empty">{{ labels[item.type] }} · {{ time(item.trashedAt) }}</p></div>
-        <div class="form-buttons">
-          <button type="button" class="secondary" @click="selected = item.id">查看</button>
-          <button type="button" class="secondary" :disabled="!canEdit" @click="emit('restore', item.id, item.trashedAt)">恢复</button>
-        </div>
+        <button type="button" class="trash-title" aria-haspopup="dialog" @click="selected = item.id">
+          <strong>{{ name(item) }}</strong>
+          <span>{{ labels[item.type] }} · {{ time(item.trashedAt) }}</span>
+        </button>
+        <button v-if="item.type === 'project'" type="button" class="secondary compact-action"
+          aria-haspopup="dialog" @click="selected = item.id">查看</button>
+        <button type="button" class="secondary compact-action" :disabled="!canEdit"
+          @click="emit('restore', item.id, item.trashedAt)">恢复</button>
       </article>
     </div>
     <ProjectCard v-if="detail" title="已删除事项" :request-close="() => selected = null">
@@ -55,9 +58,9 @@ const time = stamp => new Date(stamp).toLocaleString();
 </template>
 
 <style scoped>
-.trash-row { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; overflow-wrap:anywhere; }
-.trash-row .empty { margin:4px 0; }
-.trash-row .form-buttons { margin-left:auto; }
-.trash-row button { min-height:44px; }
+.trash-row { display:flex; align-items:center; gap:6px; padding:5px 0; }
+.trash-title { flex:1; min-width:0; padding:2px 0; text-align:left; color:inherit; background:transparent; overflow-wrap:anywhere; }
+.trash-title span { display:block; font-size:12px; margin-top:2px; color:var(--muted); }
+.trash-title:hover strong { text-decoration:underline; }
 .trash-section p { white-space:pre-wrap; }
 </style>

@@ -1,7 +1,7 @@
 <script setup>
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { markDialogOpened, lockDialogPage, unlockDialogPage } from '../data/effectHost.js';
-const props = defineProps({ title: String, requestClose: Function, focusInput: Boolean, open: { type:Boolean, default:true } });
+const props = defineProps({ title: String, requestClose: Function, focusInput: Boolean, sheet: Boolean, open: { type:Boolean, default:true } });
 const dialog = ref(null);
 let previous, outside = false;
 function isOutside(event) {
@@ -11,6 +11,7 @@ function isOutside(event) {
 function viewport() {
   const v = window.visualViewport;
   dialog.value?.style.setProperty('--card-height', `${v?.height ?? window.innerHeight}px`);
+  dialog.value?.style.setProperty('--card-bottom', `${(v?.offsetTop ?? 0) + (v?.height ?? window.innerHeight)}px`);
   dialog.value?.style.setProperty('--card-top', `${(v?.offsetTop ?? 0) + (v?.height ?? window.innerHeight) / 2}px`);
 }
 function resizeCard() {
@@ -46,7 +47,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <Teleport to="body">
-    <dialog ref="dialog" class="project-dialog" :aria-label="title" @cancel.prevent="requestClose" @pointerdown="outside = isOutside($event)" @click="if (outside && isOutside($event)) requestClose(); outside = false">
+    <dialog ref="dialog" class="project-dialog" :class="{ 'create-sheet': sheet }" :aria-label="title" @cancel.prevent="requestClose" @pointerdown="outside = isOutside($event)" @click="if (outside && isOutside($event)) requestClose(); outside = false">
       <header class="project-dialog-head"><h2 class="project-dialog-title" tabindex="-1">{{ title }} <slot name="hint" /></h2><button type="button" class="project-close" :aria-label="`关闭${title}`" @click="requestClose">×</button></header>
       <div class="project-dialog-body"><slot /></div>
     </dialog>

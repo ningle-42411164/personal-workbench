@@ -2,7 +2,7 @@
 import { onMounted,onBeforeUnmount,ref,shallowRef } from 'vue';
 import Sortable from 'sortablejs';
 import PinButton from './PinButton.vue';
-import { dragGroup, orderDate } from '../data/itemOrder.js';
+import { dragGroup, listDate } from '../data/itemOrder.js';
 import { activeReminder } from '../data/reminders.js';
 const props=defineProps({items:Array, canEdit:Boolean});
 const emit=defineEmits(['move','pin','exit']);
@@ -50,7 +50,7 @@ onBeforeUnmount(()=>{sorter?.destroy();window.removeEventListener('blur',cancel)
       <span v-if="!activeReminder(item)" class="sort-handle" aria-label="拖动排序">⠿</span>
       <span class="sort-title">
         {{ item.title }}
-        <small v-if="orderDate(item)">{{ orderDate(item) }}</small>
+        <small v-if="listDate(item)">{{ listDate(item) }}</small>
         <span v-if="item.urgent" class="urgent-mark inline-urgent">急需处理</span>
       </span>
       <PinButton compact :item="item" :disabled="!canEdit || !!snapshot" @pin="emit('pin', item)" />
