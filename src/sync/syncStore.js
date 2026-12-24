@@ -1,3 +1,4 @@
+import { undoRoutine } from '../data/routineSchedule.js';
 import { saveAchievementMetadata } from '../data/achievements.js';
 import { applyDueReminders } from '../data/reminders.js';
 import { conversionStep } from './conversionResolution.js';
@@ -115,6 +116,11 @@ export function createSyncStore({ indexedDB, storage, name = 'personal-workbench
       validateWorkbenchData(data);
       const saved = await transact(state => {
         expected(state, revision);
+        // 撤销必须在事务中再次核对，防止等锁期间跨日或收到云端冲突。
+        const anchor = options.routineUndo;
+        if (anchor && (state.blocked[anchor.id] || !undoRoutine(currentItem(state,anchor.id),anchor,new Date(now()),equal))) {
+          throw new Error('定时提醒已变化或已跨日，无法撤销。');
+        }
         // 同步确认可能只推进绑定版本，事项内容和本机 revision 均未变化。
         for (const [id, version] of options.expectedVersions ?? []) {
           if (state.bindings[id]?.version !== version) throw new Error('事项同步版本已变化，请核对后重试。');

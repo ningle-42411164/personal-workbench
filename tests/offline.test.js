@@ -59,3 +59,13 @@ test('有效提醒回收期间不显示，恢复沿用一小时冷却；取消�
   assert.equal(activeReminder(completed),false);
   assert.deepEqual(applyDueReminders([cancelled,completed],now),[cancelled,completed]);
 });
+
+test('脱机事务拒绝跨日撤销，即使本机版本和完成标识均未变化', async t => {
+  const store = createOfflineStore({indexedDB:new IDBFactory()});
+  t.after(()=>store.close());
+  const item = {...createRoutine('昨日日常'), schedule:{frequency:'daily',paused:false,timeZone:'Asia/Shanghai'}};
+  const anchor = {...item,routineCompletion:{lastCompletedDate:'2001-01-01',completionId:crypto.randomUUID()}};
+  const saved = await store.save(data([anchor]),(await store.read()).revision);
+  await assert.rejects(store.save(data([item]),saved.revision,{routineUndo:anchor}),/跨日/);
+  assert.deepEqual((await store.read()).data,data([anchor]));
+});

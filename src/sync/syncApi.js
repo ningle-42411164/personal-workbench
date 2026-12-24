@@ -19,7 +19,11 @@ export function createSyncApi({ auth, fetcher = globalThis.fetch, issuer = CLOUD
     if (method !== 'GET' && !auth.getStatus().canWrite) throw fail('permission', '本机已保存；首次增加写权限后才能自动同步。');
     for (let attempt = 0; attempt < 2; attempt++) {
       const url = new URL(path, issuer);
-      if (url.pathname === '/api/changes' || url.pathname.startsWith('/api/sync/')) url.searchParams.set('trash', '1');
+      if (url.pathname === '/api/changes' || url.pathname.startsWith('/api/sync/')) {
+        url.searchParams.set('trash', '1');
+        url.searchParams.set('schedule', '1');
+      }
+      if (method === 'DELETE') url.searchParams.set('schedule', '1');
       const response = await fetcher(url, { method, credentials: 'omit', cache: 'no-store',
         headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
@@ -28,6 +32,7 @@ export function createSyncApi({ auth, fetcher = globalThis.fetch, issuer = CLOUD
       if (response.status === 401 && attempt === 0) { token = await auth.getAccessToken(true); if (!token) throw fail('login', '连接已失效，本机修改保留；重新登录后继续。'); continue; }
       if (!response.ok) {
         let code = ''; try { code = (await response.json()).code; } catch { /* 不输出原始响应或凭据。 */ }
+        if (code === 'CLIENT_UPDATE_REQUIRED') throw fail('update', '请更新工作台，本机修改已保留。', code);
         if (response.status === 401) throw fail('login', '连接已失效，本机修改保留。', code);
         if (response.status === 403) throw fail('permission', '连接没有所需权限，本机修改保留。', code);
         if (['VERSION_CONFLICT', 'ITEM_ID_EXISTS', 'ITEM_DELETED'].includes(code)) throw fail('conflict', '云端版本与本机不同，双方内容保留，等待核对。', code);

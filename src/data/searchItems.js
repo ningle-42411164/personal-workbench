@@ -1,3 +1,4 @@
+import { scheduleLabel } from './routineSchedule.js';
 import { COMPLETABLE_TYPES } from './workbenchData.js';
 import { isKnownTestRecord } from '../sync/knownTestRecords.js';
 
@@ -7,7 +8,7 @@ export function searchItems(items, query, completedOnly = false) {
   const keyword = query.trim().toLocaleLowerCase();
   if (!keyword) return [];
   return items.filter(item => !item.trashedAt && !isKnownTestRecord(item.id) && (!completedOnly || isCompletedItem(item))
-    && [item.title, ...(item.tags ?? [])].some(value => String(value ?? '').toLocaleLowerCase().includes(keyword)));
+    && [item.title, ...(item.tags ?? []), ...(item.schedule ? ['定时提醒', scheduleLabel(item.schedule), itemStateLabel(item)] : [])].some(value => String(value ?? '').toLocaleLowerCase().includes(keyword)));
 }
-export const itemStateLabel = item => isCompletedItem(item) ? '已完成' : item.type === 'project' && item.status === 'paused' ? '暂停中'
+export const itemStateLabel = item => item.schedule ? (item.schedule.paused ? '已暂停' : scheduleLabel(item.schedule)) : isCompletedItem(item) ? '已完成' : item.type === 'project' && item.status === 'paused' ? '暂停中'
   : item.type === 'project' || COMPLETABLE_TYPES.includes(item.type) ? '未完成' : '';

@@ -421,10 +421,12 @@ input:not([type=checkbox]), select, .project-edit textarea { background:var(--in
 /* 日期提醒颜色与定位高亮独立；定位计时器不移除提醒状态。 */
 :root { --reminder-border:#dfc68b; }
 :root[data-theme="dark"] { --reminder-border:#75643b; }
-.reminder-banner {display:flex;align-items:center;gap:8px;padding:10px;border:1px solid var(--reminder-border);border-radius:12px;background:var(--warning-bg);color:var(--warning);margin-bottom:14px;}
-.reminder-banner>svg {width:18px;height:18px;flex:0 0 18px;}
-.reminder-banner>div {flex:1;min-width:0;overflow-wrap:anywhere;}
-.reminder-banner>button {flex-shrink:0;min-height:44px;font-size:13px;padding:8px 10px;}
+body:has(dialog[open]) .reminder-banner { display:none; }
+body:has(dialog[open]) { --reminder-space:0px !important; }
+body:has(.reminder-banner) { padding-bottom:var(--reminder-space,0px); }
+.routine-scheduled { flex:none; font-size:12px; padding:4px 0; min-height:36px; background:transparent; color:var(--muted); }
+.routine-scheduled.due { color:var(--warning); font-weight:500; }
+button.routine-empty { background:transparent; padding:4px 0; }
 .ordinary-item.reminder-active {background:var(--warning-bg);border:1px solid var(--reminder-border);border-left:3px solid var(--warning);border-radius:8px;padding-left:8px;}
 .reminder-editor {min-width:0;margin-top:8px;}
 .reminder-field-head {display:flex;align-items:center;min-height:44px;gap:0;}

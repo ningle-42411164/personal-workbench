@@ -1,3 +1,4 @@
+import { validSchedule } from '../../../src/data/routineSchedule.js';
 import { initialReminderSnapshot } from '../../../src/data/reminders.js';
 import { z } from 'zod';
 import { createTodo, createNote, createRoutine, createImportantDate, createSimpleItem,
@@ -32,11 +33,17 @@ const timestamp = z.string().datetime();
 const snapshotBase = { trashedAt: timestamp.optional(), rankTie: z.string().regex(/^[A-Za-z0-9]+$/).max(512).optional(), rank: z.number().finite().optional(), id: z.string().uuid(), title, tags, createdAt: timestamp, updatedAt: timestamp, priority: z.boolean().optional() };
 const sortableSnapshot = { ...snapshotBase, pinned: z.boolean().optional() };
 export const reminderSchema = z.object({date:date.nullable(),state:z.enum(['scheduled','active','stopped']),enteredAt:timestamp.nullable(),triggerDate:date.nullable()}).strict();
+export const scheduleSchema = z.object({
+  frequency:z.enum(['daily','weekly','monthly']), paused:z.boolean(), timeZone:z.string(),
+  days:z.array(z.number().int().min(1).max(7)).min(1).max(7).optional(),
+  dayOfMonth:z.number().int().min(1).max(31).optional(),
+}).strict().refine(validSchedule);
+export const routineCompletionSchema = z.object({lastCompletedDate:date, completionId:z.string().uuid()}).strict();
 const completableSnapshot = { ...sortableSnapshot, reminder:reminderSchema.optional(), favorite: z.boolean().optional() };
 export const syncSchema = z.object({ moveFrom: z.enum(['note','waiting']).optional(), requestId, id: z.string().uuid(), expectedVersion: z.number().int().min(0), item: z.discriminatedUnion('type', [
   ...['waiting', 'shopping', 'creation'].map(type => z.object({ ...completableSnapshot, type: z.literal(type), done: z.boolean().optional(), completedAt: timestamp.nullable().optional() }).strict()),
   z.object({ ...completableSnapshot, type: z.literal('note'), returnedFromTodo: z.literal(true).optional(), done: z.boolean().optional(), completedAt: timestamp.nullable().optional(), convertedToId: z.string().uuid().optional(), convertedToType: z.enum(['todo', 'project', 'importantDate', 'waiting', 'shopping', 'creation']).optional(), convertedAt: timestamp.optional() }).strict(),
-  z.object({ ...snapshotBase, type: z.literal('routine') }).strict(),
+  z.object({ ...snapshotBase, type: z.literal('routine'), schedule:scheduleSchema.optional(), routineCompletion:routineCompletionSchema.optional() }).strict(),
   z.object({ ...sortableSnapshot, type: z.literal('importantDate'), targetDate: date }).strict(),
   z.object({ ...completableSnapshot, type: z.literal('todo'), urgent: z.boolean(), done: z.boolean(), completedAt: timestamp.nullable() }).strict(),
   z.object({ ...completableSnapshot, type: z.literal('project'), status: z.enum(['active', 'paused', 'done']).nullable().optional(), startDate: date.nullable().optional(), dueDate: date.nullable().optional(), currentSituation: z.string().max(10000).optional(), nextStep: z.string().max(10000).optional(), completedAt: timestamp.nullable().optional(), updates: z.array(z.object({ id: z.string().min(1), content: z.string().max(10000), createdAt: timestamp, field: z.enum(['currentSituation', 'nextStep']).optional(), kind: z.enum(['change', 'archive']).optional() }).strict()).optional() }).strict(),
@@ -59,7 +66,11 @@ export function syncItem(input, previous, references = []) {
       throw new ApiError(400, 'INVALID_MOVE', '移动只能保留来源内容并初始化目标分类。');
     }
   }
-  validateWorkbenchData({ schemaVersion: 2, items: [item, ...references.filter(value => value.id !== item.id)] });
+  try {
+    validateWorkbenchData({ schemaVersion: 2, items: [item, ...references.filter(value => value.id !== item.id)] });
+  } catch {
+    throw new ApiError(400, 'INVALID_INPUT', '同步事项内容无效。');
+  }
   return previous && JSON.stringify(canonical(previous)) === JSON.stringify(canonical(item)) ? previous : item;
 }
 export const itemPatchSchema = z.object({ ...versioned, fields: z.object({

@@ -4,6 +4,9 @@ import { useRegisterSW } from 'virtual:pwa-register/vue';
 import AchievementHall from './components/AchievementHall.vue';
 import CelebrationEffects from './components/CelebrationEffects.vue';
 import { emptyAchievements, parseBackup, exportBackup } from './data/achievements.js';
+import RoutineEditor from './components/RoutineEditor.vue';
+import RoutineManager from './components/RoutineManager.vue';
+import { completeRoutine, dueRoutine, nextMidnight, undoRoutine } from './data/routineSchedule.js';
 import ReminderBanner from './components/ReminderBanner.vue';
 import {setReminderDate,createReminderQueue} from './data/reminders.js';
 import {PRODUCT,OFFLINE} from './product.js';
@@ -40,7 +43,7 @@ import { isKnownTestRecord } from './sync/knownTestRecords.js';
 import { useCloudWorkbench, fallbackNotice, localFallback } from './cloud/useCloudWorkbench.js';
 import { normalizeUserTags, availableUserTags } from './data/userTags.js';
 import { readSplashEnabled, writeSplashEnabled } from './data/splashPreference.js';
-import { COMPLETABLE_TYPES, moveNote, createImportantDate, updateImportantDate, createNote, createSimpleItem, createTodo, emptyWorkbenchData, isCalendarDate, readWorkbenchData, renameItem, toggleTodo, validateWorkbenchData } from './data/workbenchData.js';
+import { COMPLETABLE_TYPES, moveNote, createImportantDate, updateImportantDate, createNote, createSimpleItem, createTodo, emptyWorkbenchData, isCalendarDate, readWorkbenchData, toggleTodo, validateWorkbenchData } from './data/workbenchData.js';
 
 // 只有原首页这一套工作视图；手机更新后按已授权的节点一规则自动纳入待办和项目。
 const cloud = useCloudWorkbench();
@@ -124,7 +127,7 @@ const quickTypes = [
   { type: 'waiting', label: '等待中' }, { type: 'creation', label: '娱乐/创作' },
 ];
 const quickTypeLabel = computed(() => quickTypes.find(option => option.type === quickType.value)?.label);
-const routineTitle = ref('');
+const routineEditor = ref(null), managerOpen = ref(false);
 const editingRoutine = ref(null);
 const editingRoutineId = computed(() => editingRoutine.value?.id);
 const importantEdit = ref(null);
@@ -204,7 +207,8 @@ async function locateSearch(id) {
     searchMessage.value = '此事项仍在编辑，分类或完成状态已有变化；请先保存或取消，再定位。'; return;
   }
   sorting.value = null;
-  if (isCompletedItem(item)) revealCompleted(id);
+  if (item.schedule) managerOpen.value = true;
+  else if (isCompletedItem(item)) revealCompleted(id);
   else if (item.type === 'project') { showProjects.value = true; projectPreview.value = false; }
   else if (item.type === 'todo') showOpenTodos.value = true;
   else if (Object.hasOwn(expandedCategories.value, item.type)) expandedCategories.value[item.type] = true;
@@ -227,10 +231,13 @@ const localSaving = ref(false);
 const canEditLocal = computed(() => storageReadable.value && !localSaving.value);
 let localRevision = -1;
 const reminderQueue=createReminderQueue({storage:localStorage}), reminderBanner=ref(null);
-let reminderCheck;
+const remainingReminders = ref(0);
+let reminderCheck, dialogObserver;
 function showReminders(){
-  if(document.visibilityState==='hidden' || document.documentElement.classList.contains('splash-pending'))return;
-  reminderBanner.value=reminderQueue.open(personalItems.value);
+  if (!storageReadable.value || document.visibilityState==='hidden' || document.documentElement.classList.contains('splash-pending')
+      || document.querySelector('dialog[open]')) return;
+  reminderBanner.value = reminderQueue.open(personalItems.value);
+  remainingReminders.value = reminderQueue.remaining;
 }
 async function checkReminders(){
   if(!storageReadable.value || document.visibilityState==='hidden')return;
@@ -242,9 +249,12 @@ async function checkReminders(){
   })();
   return reminderCheck;
 }
-function acknowledgeReminder(){reminderBanner.value=reminderQueue.acknowledge(personalItems.value);}
+function acknowledgeReminder(){
+  reminderBanner.value = reminderQueue.acknowledge(personalItems.value);
+  remainingReminders.value = reminderQueue.remaining;
+}
 watch(personalItems,()=>{
-  if(document.visibilityState!=='hidden')reminderBanner.value=reminderQueue.reconcile(personalItems.value);
+  showReminders();
   // 云端新日期在本机自然日检查；编辑保护仍由 ID 排除。
   if(storageReadable.value && !localSaving.value)void checkReminders();
 });
@@ -263,7 +273,10 @@ void sync.initialize().then(next => {
 }).catch(error => { storageReadable.value = false; message.value = error.message; });
 
 // filter 先生成新数组，再 sort 排序，所以首页分组不会直接重排持久化的 items。
-const routines = computed(() => personalItems.value.filter(item => item.type === 'routine'));
+const routines = computed(() => personalItems.value.filter(item => item.type === 'routine' && !item.schedule));
+const scheduled = computed(() => personalItems.value.filter(item => item.schedule));
+const dueCount = computed(() => scheduled.value.filter(item => dueRoutine(item,today.value)).length);
+const zones = computed(() => [...new Set(scheduled.value.map(item => item.schedule.timeZone))].sort().join(','));
 const importantDates = computed(() => personalItems.value.filter(item => item.type === 'importantDate').sort(compareRows));
 const openTodos = computed(() => tasks.value.filter(task => !task.done).sort(compareRows));
 const completedTodos = computed(() => viewItems.value.filter(item => COMPLETABLE_TYPES.includes(item.type) && item.done).sort((a, b) => b.completedAt.localeCompare(a.completedAt)));
@@ -312,7 +325,7 @@ async function locateCompleted(target) {
   if (addingCategory.value || quickOpen.value) return;
   if (projectSource.value && !projectCreate.value?.requestClose()) return;
   if (editingRoutineId.value) {
-    await saveRoutine();
+    await routineEditor.value?.save();
     if (editingRoutineId.value) return;
   }
   if (selectedProjectId.value) {
@@ -410,26 +423,36 @@ async function sendBack(item) {
   }
 }
 let midnightTimer;
-function refreshToday() {
+function scheduleMidnight() {
   clearTimeout(midnightTimer);
-  today.value = new Date();
-  const now = today.value;
-  // 用下一次本地午夜安排更新，不能固定等 24 小时，否则夏令时切换可能错过当天边界。
-  midnightTimer = setTimeout(refreshToday, new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime() - now.getTime() + 100);
+  const now = new Date();
+  let midnight = new Date(now.getFullYear(),now.getMonth(),now.getDate()+1).getTime();
+  for (const timeZone of zones.value.split(',').filter(Boolean)) {
+    midnight = Math.min(midnight,nextMidnight({timeZone},now));
+  }
+  midnightTimer = setTimeout(refreshToday, midnight - now.getTime() + 100);
 }
+function refreshToday() {
+  today.value = new Date();
+  scheduleMidnight();
+  showReminders();
+  void checkReminders();
+}
+watch(zones,scheduleMidnight);
 onMounted(() => {
   refreshToday();
   document.addEventListener('visibilitychange', refreshToday);
-  document.addEventListener('visibilitychange', checkReminders);
-  window.addEventListener('pageshow',checkReminders);
+  window.addEventListener('pageshow',refreshToday);
+  dialogObserver = new MutationObserver(showReminders);
+  dialogObserver.observe(document.body,{subtree:true,attributes:true,attributeFilter:['open']});
 });
 onBeforeUnmount(() => {
   // 组件移除时同时清理定时器与 document 监听，避免旧页面逻辑继续运行。
   clearTimeout(midnightTimer);
   clearTimeout(highlightTimer);
   document.removeEventListener('visibilitychange', refreshToday);
-  document.removeEventListener('visibilitychange',checkReminders);
-  window.removeEventListener('pageshow',checkReminders);
+  dialogObserver?.disconnect();
+  window.removeEventListener('pageshow',refreshToday);
 });
 
 async function toggleProjectDetails(id) {
@@ -511,7 +534,7 @@ async function createFullProject(project) {
 // 先确认保存成功，再更新页面，避免出现“看似保存但实际丢失”。
 // 这个 saveTasks 仍负责浏览器保存和 Vue 状态；现在等待 IndexedDB 把事项与队列一起提交。
 // 网络发送在保存成功之后自动安排，断网不影响本机事务成功。
-async function saveTasks(nextTasks, localAction) {//nextTasks是这个函数接收的参数
+async function saveTasks(nextTasks, localAction, routineUndo) {//nextTasks是这个函数接收的参数
   if (!canEditLocal.value) return false;
   localSaving.value = true;
   try {
@@ -529,7 +552,7 @@ async function saveTasks(nextTasks, localAction) {//nextTasks是这个函数接�
       equal(nextTasks.find(item => item.id === id), previous.get(id)));
     // 仍保存完整 v2 内容，队列存放在独立元数据中。
     const saved = await sync.save(nextData, localRevision, {
-      localAction, expectedVersions, reminderNow: new Date().toISOString(), skipReminderIds,
+      localAction, expectedVersions, routineUndo, reminderNow: new Date().toISOString(), skipReminderIds,
     });
     workbenchData.value = saved.data; localRevision = saved.revision;//事务成功后再更新页面
     message.value = '';
@@ -669,32 +692,33 @@ async function saveProject(nextProject, expected) {
   return true;
 }
 
-function openRoutineForm(item) {
-  editingRoutine.value = item;
-  routineTitle.value = item.title;
+async function saveRoutine(next, expected) {
+  if (!expected) return saveNewItem(next);
+  if (!currentItem(expected)) return false;
+  if (next.title === expected.title && equal(next.schedule,expected.schedule)) return true;
+  const saved = await saveTasks(workbenchData.value.items.map(item => item.id === expected.id ? next : item));
+  if (saved && !managerOpen.value) notify('修改已保存到本机');
+  return saved;
 }
 
-function closeRoutineForm() {
-  editingRoutine.value = null;
-  routineTitle.value = '';
+async function finishRoutine(expected) {
+  const item = currentItem(expected);
+  const next = item && completeRoutine(item,new Date(),crypto.randomUUID());
+  if (!next) { refreshToday(); return false; }
+  if (!await saveTasks(workbenchData.value.items.map(row => row.id === item.id ? next : row))) return false;
+  notify('本次已完成「' + item.title + '」',null,{
+    duration:8000, undoKey:next.routineCompletion.completionId, undo:() => undoCompletion(next), undoError:'提醒已变化或跨日，请在定时提醒中核对',
+  });
+  return true;
 }
 
-async function saveRoutine() {
-  const current = currentItem(editingRoutine.value);
-  if (!current) return;
-  const name = routineTitle.value.trim();
-  if (!name) { message.value = '请先填写日常持续事项。'; return; }
-  if (current.title === name) { closeRoutineForm(); return; }
-  const { remark, ...routine } = current;
-  const nextItems = workbenchData.value.items.map(item => item.id === current.id ? renameItem(routine, name) : item);
-  if (await saveTasks(nextItems)) {
-    notify('修改已保存到本机');
-    closeRoutineForm();
-  }
-}
-
-async function deleteRoutine(item) {
-  if (await deleteItem(item)) closeRoutineForm();
+async function undoCompletion(expected) {
+  const item = personalItems.value.find(row => row.id === expected.id);
+  const next = undoRoutine(item,expected,new Date(),equal);
+  if (!next) return false;
+  const saved = await saveTasks(workbenchData.value.items.map(row => row.id === item.id ? next : row),undefined,expected);
+  if (saved) successMessages.value?.dismissUndo(expected.routineCompletion.completionId);
+  return saved;
 }
 
 async function deleteItem(expected) {
@@ -810,7 +834,11 @@ async function confirmImport() {
 <template>
   <LaunchSplash v-if="showSplash" @finished="showReminders" />
   <main>
-    <ReminderBanner :item="reminderBanner" :today="today" @acknowledge="acknowledgeReminder" />
+    <ReminderBanner :item="reminderBanner" :today="today" :remaining="remainingReminders" :can-edit="canEditLocal"
+      @acknowledge="acknowledgeReminder" @complete="finishRoutine" />
+    <RoutineManager v-if="managerOpen" :items="scheduled" :today="today" :highlighted="highlighted"
+      :can-edit="canEditLocal" :save-item="saveRoutine" :delete-item="deleteItem" :complete="finishRoutine"
+      :undo="undoCompletion" @close="managerOpen=false" />
     <SuccessMessages ref="successMessages" @locate="locateCompleted" />
     <CelebrationEffects ref="celebrationEffects" @open="openAchievement" />
     <header>
@@ -826,21 +854,16 @@ async function confirmImport() {
     <section class="routine-strip" aria-label="日常持续">
       <div class="routine-strip-head">
         <div class="routine-chips">
-          <button v-for="(item, index) in routines" :key="item.id" :id="'item-' + item.id" :class="{located:highlighted === item.id}" type="button" class="routine-chip" :disabled="!canEditLocal" :aria-label="`编辑日常持续：${item.title}`" @click="openRoutineForm(item)">{{ item.title }}<span v-if="index < routines.length - 1" class="routine-separator" aria-hidden="true"> /</span></button>
-          <span v-if="!routines.length" class="routine-empty">还没有日常提醒</span>
+          <button v-for="(item, index) in routines" :key="item.id" :id="'item-' + item.id" :class="{located:highlighted === item.id}" type="button" class="routine-chip" :disabled="!canEditLocal" :aria-label="`编辑日常持续：${item.title}`" @click="editingRoutine=item">{{ item.title }}<span v-if="index < routines.length - 1" class="routine-separator" aria-hidden="true"> ·</span></button>
+          <button v-if="!routines.length && scheduled.length" type="button" class="routine-empty" @click="managerOpen=true">定时提醒共 {{ scheduled.length }} 条</button>
+          <span v-else-if="!routines.length" class="routine-empty">还没有日常提醒</span>
         </div>
+        <button type="button" class="routine-scheduled" :class="{due:dueCount}" aria-haspopup="dialog" @click="managerOpen=true">定时{{ dueCount ? ' '+dueCount : '' }}</button>
         <button type="button" class="mini-add" :disabled="!canEditLocal" id="add-trigger-routine" aria-label="添加日常持续" :aria-expanded="!!inlineOpen.routine" @click="openInline('routine')">+</button>
       </div>
       <ItemCreate v-if="inlineOpen.routine" inline type="routine" :can-edit="canEditLocal" :save-item="saveNewItem" @close="closeInline('routine')" />
-      <form v-if="editingRoutine" class="routine-editor" @submit.prevent="saveRoutine">
-        <label for="routine-title">名称</label>
-        <input id="routine-title" v-model="routineTitle" maxlength="150" placeholder="添加一条日常提醒" :disabled="!canEditLocal">
-        <div class="form-buttons">
-          <button v-if="editingRoutineId" type="button" class="text-button danger delete-button" :disabled="!canEditLocal" @click="deleteRoutine(editingRoutine)">删除</button>
-          <button type="button" class="secondary" @click="saveRoutine">收起</button>
-          <button :disabled="!canEditLocal">保存</button>
-        </div>
-      </form>
+      <RoutineEditor v-if="editingRoutine" ref="routineEditor" :key="editingRoutine.id" :item="editingRoutine"
+        :can-edit="canEditLocal" :save-item="saveRoutine" :delete-item="deleteItem" @close="editingRoutine=null" />
     </section>
     <form class="panel quick-entry" @submit.prevent="addTask">
       <div class="quick-heading">

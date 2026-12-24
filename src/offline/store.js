@@ -1,3 +1,4 @@
+import {undoRoutine} from '../data/routineSchedule.js';
 import {saveAchievementMetadata} from '../data/achievements.js';
 import {validateWorkbenchData,emptyWorkbenchData} from '../data/workbenchData.js';
 import {applyDueReminders} from '../data/reminders.js';
@@ -8,7 +9,19 @@ export function createOfflineStore({indexedDB=globalThis.indexedDB,name='persona
  async function transaction(change){const db=await open();return new Promise((resolve,reject)=>{const tx=db.transaction('state','readwrite'),store=tx.objectStore('state');let state,failure,changed,result;store.get('data').onsuccess=e=>{try{state=e.target.result??{data:emptyWorkbenchData(),revision:0};const before=JSON.stringify([state.data,state.achievements]);result=change(state);validateWorkbenchData(state.data);changed=before!==JSON.stringify([state.data,state.achievements]);if(changed)state.revision++;store.put(state,'data')}catch(e){failure=e;tx.abort()}};tx.oncomplete=()=>{if(changed)listeners.forEach(fn=>fn(state));resolve(result===undefined?state:{...state,localEffects:result})};tx.onerror=tx.onabort=()=>reject(failure??Error('脱机保存失败，原数据及草稿保留'));});}
  return {read:()=>transaction(()=>{}),subscribe(fn){listeners.add(fn);return()=>listeners.delete(fn)},
  // 事项来自 Vue 响应式视图。按 v2 的 JSON 表示脱离代理后再交给 IndexedDB。
- save(data,revision,options={}){const {reminderNow,skipReminderIds=[],importing}=options;return transaction(state=>{if(state.revision!==revision)throw Error('其他窗口已修改数据，草稿保留，请重新核对');const previous=state.data;state.data=JSON.parse(JSON.stringify(validateWorkbenchData(data)));if(reminderNow&&!importing)state.data.items=applyDueReminders(state.data.items,new Date(reminderNow),skipReminderIds);return saveAchievementMetadata(state,previous,options)})},
+ save(data,revision,options={}) {
+   const {reminderNow,skipReminderIds=[],importing,routineUndo} = options;
+   return transaction(state => {
+     if (state.revision !== revision) throw Error('其他窗口已修改数据，草稿保留，请重新核对');
+     const previous = state.data;
+     if (routineUndo && !undoRoutine(previous.items.find(item=>item.id===routineUndo.id),routineUndo,new Date(),equal)) {
+       throw Error('定时提醒已变化或已跨日，无法撤销。');
+     }
+     state.data = JSON.parse(JSON.stringify(validateWorkbenchData(data)));
+     if (reminderNow && !importing) state.data.items = applyDueReminders(state.data.items,new Date(reminderNow),skipReminderIds);
+     return saveAchievementMetadata(state,previous,options);
+   });
+ },
  checkReminders(now,skip=[]){return transaction(state=>{state.data.items=applyDueReminders(state.data.items,new Date(now),skip)})},
  async close(){(await opening)?.close();listeners.clear()}};
 }

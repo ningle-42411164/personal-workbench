@@ -1,3 +1,4 @@
+import { dueRoutine, scheduleDate } from './routineSchedule.js';
 import { isCalendarDate, daysUntil } from './workbenchData.js';
 
 // 业务状态随事项同步；展示冷却完全独立，仅属于当前浏览器。
@@ -53,25 +54,39 @@ export function createReminderQueue({storage, now = () => Date.now()} = {}) {
   const key='personal-workbench.reminder-shown.v1';
   let shown = {}, queue = [], current = null;
   try { const saved=JSON.parse(storage.getItem(key) || '{}'); if (saved && typeof saved === 'object' && !Array.isArray(saved)) shown=saved; } catch { /* 不覆盖业务数据。 */ }
-  const token = item => item.id + ':' + item.reminder.enteredAt;
-  function advance(items) {
-    const eligible = new Map(items.filter(activeReminder).map(item=>[item.id,item]));
-    if (current && eligible.has(current)) return eligible.get(current);
-    current=null;
-    while(queue.length) {
-      const item=eligible.get(queue.shift());
-      if (!item) continue;
-      const time=now(), last=shown[token(item)];
-      if (typeof last === 'number' && time-last < 3600000) continue;
-      shown[token(item)] = time;
-      try { storage.setItem(key,JSON.stringify(shown)); } catch { /* 存储受限时本次会话仍遵守冷却。 */ }
-      current=item.id; return item;
+  function remember(token, time) {
+    shown[token] = time;
+    for (const id of Object.keys(shown)) if (time - shown[id] >= 3600000) delete shown[id];
+    try { storage.setItem(key,JSON.stringify(shown)); } catch { /* 存储受限时本次会话仍遵守冷却。 */ }
+  }
+  function advance(items, acknowledging = false) {
+    const time = now();
+    const dismissed = acknowledging ? current : null;
+    if (dismissed?.routine) remember(dismissed.token,time);
+    const eligible = new Map();
+    for (const item of items.filter(activeReminder).sort(compareReminders)) {
+      eligible.set(item.id + ':' + item.reminder.enteredAt,item);
     }
-    return null;
+    for (const item of items) {
+      if (dueRoutine(item,time)) eligible.set(item.id + ':routine:' + scheduleDate(item.schedule,time),item);
+    }
+    if (acknowledging || !eligible.has(current?.token)) current = null;
+    // 未展示的旧队列保持顺序；本轮新增的到期项只追加到末尾。
+    const pending = new Set(queue);
+    for (const token of eligible.keys()) pending.add(token);
+    queue = [...pending].filter(token => eligible.has(token) && token !== current?.token && token !== dismissed?.token
+      && !(typeof shown[token] === 'number' && time - shown[token] < 3600000));
+    if (!current && queue.length) {
+      const token = queue.shift();
+      current = { token, routine:Boolean(eligible.get(token).schedule) };
+      // 日期提醒沿用展示即冷却；定时提醒仅在点「知道了」后冷却。
+      if (!current.routine) remember(token,time);
+    }
+    return current ? eligible.get(current.token) : null;
   }
   return {
-    open(items) { queue=items.filter(activeReminder).sort(compareReminders).map(x=>x.id); return advance(items); },
-    reconcile:advance,
-    acknowledge(items) { current=null; return advance(items); },
+    open:advance, reconcile:advance,
+    get remaining() { return queue.length; },
+    acknowledge(items) { return advance(items,true); },
   };
 }

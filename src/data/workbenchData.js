@@ -1,3 +1,4 @@
+import { validateRoutine } from './routineSchedule.js';
 import { validateReminder, stopReminder } from './reminders.js';
 import { frontRank } from './itemOrder.js';
 
@@ -65,6 +66,7 @@ export function validateWorkbenchData(data) {
     }
     if (item.trashedAt !== undefined && !isTimestamp(item.trashedAt)) throw new Error(`${position}的删除时间不正确。`);
     validateReminder(item);
+    validateRoutine(item);
     if (item.type === 'todo' &&
         (typeof item.urgent !== 'boolean' || typeof item.done !== 'boolean' ||
          !(item.completedAt === null || isTimestamp(item.completedAt)) ||

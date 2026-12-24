@@ -30,20 +30,22 @@ export async function readJson(request) {
 export async function handleApi(request, service, baseUrl) {
   try {
     const url = new URL(request.url);
+    const schedule = url.searchParams.get('schedule') === '1';
     const trash = url.searchParams.get('trash') === '1';
     if (url.pathname === '/api/notes/convert' && request.method === 'POST') return json(await service.convertNote(await readJson(request)));
-    if (url.pathname === '/api/sync/batch' && request.method === 'POST') return json(await service.syncBatch(await readJson(request), trash));
+    if (url.pathname === '/api/sync/batch' && request.method === 'POST') return json(await service.syncBatch(await readJson(request), trash, schedule));
     const syncMatch = /^\/api\/sync\/items\/([^/]+)$/.exec(url.pathname);
-    if (syncMatch && request.method === 'GET') return json(await service.syncState({ id: syncMatch[1] }, trash));
+    if (syncMatch && request.method === 'GET') return json(await service.syncState({ id: syncMatch[1] }, trash, schedule));
     if (syncMatch && request.method === 'PUT') {
       const body = await readJson(request);
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.hasOwn(body, 'id')) throw new ApiError(400, 'INVALID_INPUT', '事项 ID 只能通过路径指定。');
-      return json(await service.sync({ ...body, id: syncMatch[1] }, trash));
+      return json(await service.sync({ ...body, id: syncMatch[1] }, trash, schedule));
     }
     if (url.pathname === '/api/changes' && request.method === 'GET') {
       const raw = Object.fromEntries(url.searchParams);
       delete raw.trash;
-      return json(await service.changes({ ...raw, ...(raw.limit !== undefined ? { limit: Number(raw.limit) } : {}) }, trash));
+      delete raw.schedule;
+      return json(await service.changes({ ...raw, ...(raw.limit !== undefined ? { limit: Number(raw.limit) } : {}) }, trash, schedule));
     }
     if (url.pathname === '/mcp') return await handleMcp(request, service, baseUrl);
     if (url.pathname === '/api/items' && request.method === 'GET') {
@@ -67,7 +69,7 @@ export async function handleApi(request, service, baseUrl) {
         const body = await readJson(request);
         if (!body || typeof body !== 'object' || Array.isArray(body) || Object.hasOwn(body, 'id')) throw new ApiError(400, 'INVALID_INPUT', '事项 ID 只能通过路径指定。');
         const input = { ...body, id };
-        return json(await (itemMatch[2] ? service.completeItem(input) : request.method === 'DELETE' ? service.deleteItem(input) : service.patchItem(input)));
+        return json(await (itemMatch[2] ? service.completeItem(input) : request.method === 'DELETE' ? service.deleteItem(input, schedule) : service.patchItem(input)));
       }
     }
     const match = /^\/api\/projects\/([^/]+)$/.exec(url.pathname);

@@ -7,6 +7,9 @@ export const READ_SCOPE = 'workbench:read';
 export const WRITE_SCOPE = 'workbench:write';
 
 const updateRequired = () => new ApiError(409, 'CLIENT_UPDATE_REQUIRED', '请更新工作台以同步已删除事项，本机变更仍保留。');
+function requireScheduleSupport(supported, item) {
+  if (!supported && item?.schedule) throw new ApiError(409, 'CLIENT_UPDATE_REQUIRED', '请更新工作台以同步定时提醒，本机变更仍保留。');
+}
 function checkTrashWrite(current, item, supportsTrash) {
   if (current?.trashedAt && !supportsTrash) throw new ApiError(409, 'VERSION_CONFLICT', '该事项已移入已删除，请更新后核对。');
   if (item?.trashedAt && !supportsTrash) throw updateRequired();
@@ -42,26 +45,30 @@ export class WorkbenchService {
     if (record.item.trashedAt) throw new ApiError(410, 'ITEM_DELETED', '该事项已移入已删除。');
     return record;
   }
-  async changes(input, supportsTrash = false) {
+  async changes(input, supportsTrash = false, supportsSchedule = false) {
     this.require(READ_SCOPE);
     const page = await this.store.changes(changesSchema.parse(input));
+    for (const change of page.changes) requireScheduleSupport(supportsSchedule,change.record?.item);
     // 旧版不认识回收态，不能把记录当活动事项，也不能把关联组当永久删除处理。
     if (!supportsTrash && page.changes.some(change => change.record?.item.trashedAt)) throw updateRequired();
     return page;
   }
-  async syncState(input, supportsTrash = false) {
+  async syncState(input, supportsTrash = false, supportsSchedule = false) {
     this.require(READ_SCOPE);
     const { id } = getProjectSchema.parse(input);
     const record = await this.store.get(id);
+    requireScheduleSupport(supportsSchedule,record?.item);
     if (record?.item.trashedAt && !supportsTrash) throw updateRequired();
     if (record) return record;
     const deleted = await this.store.deleted(id);
     if (deleted) return { id, version: deleted.version, deleted: true };
     throw new ApiError(404, 'NOT_FOUND', '事项不存在。');
   }
-  async sync(input, supportsTrash = false) {
+  async sync(input, supportsTrash = false, supportsSchedule = false) {
     this.require(READ_SCOPE); this.require(WRITE_SCOPE);
     const parsed = syncSchema.parse(input);
+    requireScheduleSupport(supportsSchedule,parsed.item);
+    if (!supportsSchedule && parsed.expectedVersion === 0) requireScheduleSupport(false,(await this.store.get(parsed.id))?.item);
     if (parsed.item.convertedToId) throw new ApiError(400, 'BATCH_REQUIRED', '转换关联必须一起同步，原内容保留。');
     const hash = await fingerprint('sync_item', parsed);
     const replay = await this.store.receipt(parsed.requestId, hash);
@@ -71,7 +78,7 @@ export class WorkbenchService {
       checkTrashWrite(null, parsed.item, supportsTrash);
       return this.store.create(parsed.requestId, hash, syncItem(parsed));
     }
-    const current = await this.syncState({ id: parsed.id }, true);
+    const current = await this.syncState({ id: parsed.id }, true, supportsSchedule);
     if (current.deleted) throw new ApiError(410, 'ITEM_DELETED', '该事项已永久删除。');
     checkTrashWrite(current.item, parsed.item, supportsTrash);
     if (current.version !== parsed.expectedVersion) throw new ApiError(409, 'VERSION_CONFLICT', '记录已变化，本机修改保留待比较。');
@@ -84,15 +91,17 @@ export class WorkbenchService {
     }
     return this.store.update(parsed.requestId, hash, current, item);
   }
-  async syncBatch(input, supportsTrash = false) {
+  async syncBatch(input, supportsTrash = false, supportsSchedule = false) {
     this.require(READ_SCOPE); this.require(WRITE_SCOPE);
     const parsed = syncBatchSchema.parse(input);
     if (new Set(parsed.entries.map(entry => entry.id)).size !== parsed.entries.length) throw new ApiError(400, 'INVALID_INPUT', '批次 ID 重复。');
+    for (const entry of parsed.entries) requireScheduleSupport(supportsSchedule,entry.item);
     const hash = await fingerprint('sync_batch', parsed), replay = await this.store.receipt(parsed.requestId, hash);
     if (replay) return replay;
     const entries = [];
     const references = parsed.entries.flatMap(entry => entry.item ? [entry.item] : []);
     const states = await this.store.batchStates(parsed.entries.map(entry => entry.id));
+    for (const entry of parsed.entries) requireScheduleSupport(supportsSchedule,states.current.get(entry.id)?.item);
     for (const entry of parsed.entries) {
       const current = states.current.get(entry.id), deleted = states.deleted.has(entry.id);
       if (deleted || !entry.item && !current) throw new ApiError(409, 'VERSION_CONFLICT', '关联记录已删除或不存在，双方内容保留。');
@@ -157,9 +166,12 @@ export class WorkbenchService {
     const parsed = completionSchema.parse(input);
     return this.mutate('set_completion', parsed, (current, hash) => this.store.update(parsed.requestId, hash, current, setCompletion(current.item, parsed.done)));
   }
-  async deleteItem(input) {
+  async deleteItem(input, supportsSchedule = true) {
     const parsed = deleteSchema.parse(input);
-    return this.mutate('delete_item', parsed, (current, hash) => this.store.remove(parsed.requestId, hash, current));
+    return this.mutate('delete_item', parsed, (current, hash) => {
+      requireScheduleSupport(supportsSchedule,current.item);
+      return this.store.remove(parsed.requestId, hash, current);
+    });
   }
   async create(input) {
     this.require(WRITE_SCOPE);
