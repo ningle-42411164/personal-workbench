@@ -1,7 +1,7 @@
 <script setup>
 import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { markDialogOpened, lockDialogPage, unlockDialogPage } from '../data/effectHost.js';
-const props = defineProps({ title: String, requestClose: Function, focusInput: Boolean, sheet: Boolean, open: { type:Boolean, default:true } });
+const props = defineProps({ title: String, requestClose: Function, focusInput: Boolean, sheet: Boolean, collapsible: Boolean, open: { type:Boolean, default:true } });
 const dialog = ref(null);
 let previous, outside = false;
 function isOutside(event) {
@@ -48,7 +48,14 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <dialog ref="dialog" class="project-dialog" :class="{ 'create-sheet': sheet }" :aria-label="title" @cancel.prevent="requestClose" @pointerdown="outside = isOutside($event)" @click="if (outside && isOutside($event)) requestClose(); outside = false">
-      <header class="project-dialog-head"><h2 class="project-dialog-title" tabindex="-1">{{ title }} <slot name="hint" /></h2><button type="button" class="project-close" :aria-label="`关闭${title}`" @click="requestClose">×</button></header>
+      <header class="project-dialog-head">
+        <h2 class="project-dialog-title" tabindex="-1">
+          <button v-if="collapsible" type="button" class="collapse-title" :aria-label="'收起'+title" @click="requestClose">{{ title }}</button>
+          <template v-else>{{ title }}</template>
+          <slot name="hint" />
+        </h2>
+        <button type="button" class="project-close" :aria-label="`关闭${title}`" @click="requestClose">×</button>
+      </header>
       <div class="project-dialog-body"><slot /></div>
     </dialog>
   </Teleport>

@@ -67,8 +67,13 @@ async function saveName() {
     else error.value = '保存未完成，输入保留；请核对是否有其他窗口或云端修改。';
   } finally { saving.value = false; }
 }
-async function toggleDetail(){if(reminderEditor.value && !await reminderEditor.value.finishEditing())return;if(editing.value){await saveName();if(editing.value)return;}emit('expand');}
-async function finishEditing(){if(editing.value)await saveName();return !editing.value && (!reminderEditor.value || await reminderEditor.value.finishEditing());}
+async function finishEditing() {
+  if (editing.value) await saveName();
+  return !editing.value && (!reminderEditor.value || await reminderEditor.value.finishEditing());
+}
+async function toggleDetail() {
+  if (await finishEditing()) emit('expand');
+}
 defineExpose({finishEditing});
 function cancelName() { if (!saving.value) { editing.value = false; emit('editing', props.item.id, null); } }
 onBeforeUnmount(() => emit('editing', props.item.id, null));

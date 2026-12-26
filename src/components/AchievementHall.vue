@@ -15,7 +15,7 @@ watch(current,async()=>{await nextTick();detail.value?.scrollIntoView({block:'ne
 const format=time=>new Date(time).toLocaleString();
 </script>
 <template>
-  <ProjectCard title="成就馆" :request-close="()=>emit('close')">
+  <ProjectCard title="成就馆" collapsible :request-close="()=>emit('close')">
     <section class="achievement-hall">
       <div class="hall-summary"><span>已解锁 {{unlocked.length}} / {{ACHIEVEMENTS.length}}</span><span>每一步，都有回响</span></div>
       <div class="hall-progress" role="progressbar" aria-label="成就解锁总数" :aria-valuenow="unlocked.length" :aria-valuemax="ACHIEVEMENTS.length" aria-valuemin="0"><span :style="{width:unlocked.length/ACHIEVEMENTS.length*100+'%'}" /></div>

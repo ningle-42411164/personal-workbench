@@ -20,16 +20,21 @@ async function save(clear=false){
   return false;
 }
 async function finishEditing(){return !editing.value || await save();}
+function toggleDate() {
+  if (editing.value) return finishEditing();
+  begin();
+}
 defineExpose({finishEditing});
 </script>
 <template>
   <section class="reminder-editor">
     <div class="reminder-field-head"><span>提醒</span><QuickHelp label="提醒说明">填写任务当天日期，提前一天转入待办并提醒。</QuickHelp><button v-if="item.reminder?.date" type="button" class="text-button cancel-reminder" :disabled="!canEdit || saving" @click.stop="save(true)">取消提醒</button></div>
+    <button type="button" class="reminder-date-display secondary" :disabled="!canEdit || saving"
+      :aria-expanded="editing" @click.stop="toggleDate">{{ item.reminder?.date || '未设置' }} · {{ editing ? '收起提醒' : '编辑提醒' }}</button>
     <template v-if="editing">
       <input v-model="draft" type="date" aria-label="提醒日期" :disabled="!canEdit || saving">
       <div class="reminder-buttons"><button type="button" class="secondary" :disabled="saving" @click.stop="cancel">取消编辑</button><button type="button" :disabled="!canEdit || saving" @click.stop="save()">保存</button></div>
     </template>
-    <button v-else type="button" class="reminder-date-display secondary" :disabled="!canEdit" @click.stop="begin">{{item.reminder?.date || '未设置'}} · 编辑提醒</button>
     <p v-if="error" class="error" role="alert">{{error}}</p>
   </section>
 </template>

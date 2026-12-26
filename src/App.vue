@@ -169,7 +169,12 @@ const quickTypes = [
 const quickTypeLabel = computed(() => quickTypes.find(option => option.type === quickType.value)?.label);
 const routineEditor = ref(null), managerOpen = ref(false);
 const editingRoutine = ref(null);
-const editingRoutineId = computed(() => editingRoutine.value?.id);
+async function toggleRoutine(item) {
+  if (!canEditLocal.value) return;
+  const closing = editingRoutine.value?.id === item.id;
+  if (editingRoutine.value && !await routineEditor.value?.save()) return;
+  if (!closing) editingRoutine.value = currentItem(item);
+}
 const importantEdit = ref(null);
 const importantEditError = ref('');
 const categories = [
@@ -181,6 +186,7 @@ const categories = [
 // 草稿、选中的详情和折叠状态只服务当前页面，不写入备份；刷新回到默认浏览状态。
 const expandedCategories = ref({ note: false, waiting: false, creation: false, shopping: false });
 const addingCategory = ref(null);
+// 未挂载时没有该键；再次点加号只隐藏输入，提交或取消后才移除草稿。
 const inlineOpen = ref({});
 const settingsOpen = ref(false);
 const projectSource = ref(null), projectSeed = ref(null);
@@ -364,10 +370,7 @@ async function locateCompleted(target) {
   if (!exists() || !await flushOrdinary()) return;
   if (addingCategory.value || quickOpen.value) return;
   if (projectSource.value && !projectCreate.value?.requestClose()) return;
-  if (editingRoutineId.value) {
-    await routineEditor.value?.save();
-    if (editingRoutineId.value) return;
-  }
+  if (editingRoutine.value && !await routineEditor.value?.save()) return;
   if (selectedProjectId.value) {
     if (!await projectDialog.value?.saveBeforeLeave()) return;
     selectedProjectId.value = null;
@@ -643,8 +646,13 @@ function onQuickTypeChange() {
   urgent.value = false;
 }
 
-async function openInline(type) {
+async function toggleInline(type) {
   if (!canEditLocal.value) return;
+  const visible = type === 'routine' || (type === 'todo' ? showOpenTodos.value : expandedCategories.value[type]);
+  if (visible && inlineOpen.value[type]) {
+    inlineOpen.value[type] = false;
+    return;
+  }
   if (sorting.value === type) sorting.value = null;
   if (type === 'todo') showOpenTodos.value = true;
   else if (type !== 'routine') expandedCategories.value[type] = true;
@@ -656,7 +664,7 @@ async function openInline(type) {
 }
 
 function closeInline(type) {
-  inlineOpen.value[type] = false;
+  delete inlineOpen.value[type];
   document.getElementById('add-trigger-' + type)?.focus({ preventScroll: true });
 }
 
@@ -737,8 +745,8 @@ async function saveProject(nextProject, expected) {
 
 async function saveRoutine(next, expected) {
   if (!expected) return saveNewItem(next);
-  if (!currentItem(expected)) return false;
   if (next.title === expected.title && equal(next.schedule,expected.schedule)) return true;
+  if (!currentItem(expected)) return false;
   const saved = await saveTasks(workbenchData.value.items.map(item => item.id === expected.id ? next : item));
   if (saved && !managerOpen.value) notify('修改已保存到本机');
   return saved;
@@ -897,15 +905,16 @@ async function confirmImport() {
     <section class="routine-strip" aria-label="日常持续">
       <div class="routine-strip-head">
         <div class="routine-chips">
-          <button v-for="(item, index) in routines" :key="item.id" :id="'item-' + item.id" :class="{located:highlighted === item.id}" type="button" class="routine-chip" :disabled="!canEditLocal" :aria-label="`编辑日常持续：${item.title}`" @click="editingRoutine=item">{{ item.title }}<span v-if="index < routines.length - 1" class="routine-separator" aria-hidden="true"> ·</span></button>
+          <button v-for="(item, index) in routines" :key="item.id" :id="'item-' + item.id" :class="{located:highlighted === item.id}" type="button" class="routine-chip" :disabled="!canEditLocal" :aria-label="`编辑日常持续：${item.title}`"
+            :aria-expanded="editingRoutine?.id === item.id" @click="toggleRoutine(item)">{{ item.title }}<span v-if="index < routines.length - 1" class="routine-separator" aria-hidden="true"> ·</span></button>
           <button v-if="!routines.length && scheduled.length" type="button" class="routine-empty" @click="managerOpen=true">定时提醒共 {{ scheduled.length }} 条</button>
           <span v-else-if="!routines.length" class="routine-empty">还没有日常提醒</span>
         </div>
         <button type="button" class="routine-scheduled" :class="{due:dueCount}" aria-haspopup="dialog" @click="managerOpen=true">定时{{ dueCount ? ' '+dueCount : '' }}</button>
-        <button type="button" class="mini-add" :disabled="!canEditLocal" id="add-trigger-routine" aria-label="添加日常持续" :aria-expanded="!!inlineOpen.routine" @click="openInline('routine')">+</button>
+        <button type="button" class="mini-add" :disabled="!canEditLocal" id="add-trigger-routine" aria-label="添加日常持续" :aria-expanded="!!inlineOpen.routine" @click="toggleInline('routine')">+</button>
       </div>
-      <ItemCreate v-if="inlineOpen.routine" inline type="routine" :can-edit="canEditLocal" :save-item="saveNewItem" @close="closeInline('routine')" />
-      <RoutineEditor v-if="editingRoutine" ref="routineEditor" :key="editingRoutine.id" :item="editingRoutine"
+      <ItemCreate v-if="inlineOpen.routine !== undefined" v-show="inlineOpen.routine" inline type="routine" :can-edit="canEditLocal" :save-item="saveNewItem" @close="closeInline('routine')" />
+      <RoutineEditor v-if="editingRoutine" ref="routineEditor" from-title :key="editingRoutine.id" :item="editingRoutine"
         :can-edit="canEditLocal" :save-item="saveRoutine" :delete-item="deleteItem" @close="editingRoutine=null" />
     </section>
     <form class="panel quick-entry" @submit.prevent="addTask">
@@ -998,9 +1007,9 @@ async function confirmImport() {
       <div class="category-heading">
         <button type="button" class="category-expand" :aria-expanded="showOpenTodos" :aria-label="`${showOpenTodos ? '收起' : '展开'}待办`" @click="toggleCategory('todo')"><CategoryChevron :expanded="showOpenTodos" /><span>待办</span><small v-if="!showOpenTodos">{{ openTodos.length }}</small></button>
         <SortToggle :active="sorting === 'todo'" @click="toggleSort('todo')" />
-        <button type="button" class="mini-add" :disabled="!canEditLocal" id="add-trigger-todo" aria-label="添加待办" :aria-expanded="!!inlineOpen.todo && showOpenTodos" @click="openInline('todo')">+</button>
+        <button type="button" class="mini-add" :disabled="!canEditLocal" id="add-trigger-todo" aria-label="添加待办" :aria-expanded="!!inlineOpen.todo && showOpenTodos" @click="toggleInline('todo')">+</button>
       </div>
-      <ItemCreate v-if="inlineOpen.todo" v-show="showOpenTodos" inline type="todo" :can-edit="canEditLocal" :save-item="saveNewItem" @close="closeInline('todo')" />
+      <ItemCreate v-if="inlineOpen.todo !== undefined" v-show="inlineOpen.todo && showOpenTodos" inline type="todo" :can-edit="canEditLocal" :save-item="saveNewItem" @close="closeInline('todo')" />
       <p v-if="showOpenTodos && !openTodos.length" class="empty">这里暂时没有待办。</p>
       <SortList :can-edit="canEditLocal" v-if="sorting === 'todo'" :items="sortRows('todo')" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
       <OrdinaryItem v-else :available-tags="catalog.sorted" :today="today" @pin="pinRow" v-for="(task, index) in visibleOpenTodos" :key="task.id" :id="'item-' + task.id" :class="{located:highlighted === task.id}" @return-note="sendBack(task)" :ref="el=>registerEditor(task.id,el)" :item="task" :can-edit="canEditLocal" :expanded="selectedTodoId === task.id" :ellipsis="!showOpenTodos && openTodos.length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(task)" @complete="toggleTask(task)" @delete="deleteItem(task)" />
@@ -1033,9 +1042,9 @@ async function confirmImport() {
         <button type="button" class="mini-add" :disabled="!canEditLocal" :id="'add-trigger-' + category.type" :aria-label="'添加' + category.label"
           :aria-haspopup="category.type === 'creation' ? 'dialog' : undefined"
           :aria-expanded="category.type === 'creation' ? undefined : !!inlineOpen[category.type] && expandedCategories[category.type]"
-          @click="category.type === 'creation' ? openCategoryForm(category.type) : openInline(category.type)">+</button>
+          @click="category.type === 'creation' ? openCategoryForm(category.type) : toggleInline(category.type)">+</button>
       </div>
-      <ItemCreate v-if="inlineOpen[category.type]" v-show="expandedCategories[category.type]" inline :type="category.type"
+      <ItemCreate v-if="inlineOpen[category.type] !== undefined" v-show="inlineOpen[category.type] && expandedCategories[category.type]" inline :type="category.type"
         :can-edit="canEditLocal" :save-item="saveNewItem" @close="closeInline(category.type)" />
       <p v-if="!categoryItems(category.type).length" class="empty">{{ category.type === 'note' ? '随手记下的内容会出现在这里。' : `还没有${category.label}记录。` }}</p>
       <SortList :can-edit="canEditLocal" v-if="sorting === category.type" :items="sortRows(category.type)" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
@@ -1082,7 +1091,7 @@ async function confirmImport() {
       :save-item="saveNewItem" @close="addingCategory = null" />
     <ProjectCreate ref="projectCreate" v-if="projectSource" :seed="projectSeed" :can-edit="canEditLocal"
       :available-tags="availableProjectTags" :save-project="createFullProject" @close="projectSource = null" />
-    <ProjectCard v-if="settingsOpen" title="设置" :request-close="() => settingsOpen = false">
+    <ProjectCard v-if="settingsOpen" title="设置" collapsible :request-close="() => settingsOpen = false">
       <div class="settings-list">
         <div class="footer-row">
           <div class="footer-label">备份<QuickHelp label="备份说明" below>导出包含当前完整事项。导入会替换本机记录，已有同步绑定时不可整份替换。清除网站数据会删除本机记录和未补传修改。</QuickHelp></div>

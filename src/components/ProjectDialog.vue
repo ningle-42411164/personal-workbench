@@ -18,7 +18,7 @@ defineExpose({ saveBeforeLeave });
 </script>
 
 <template>
-  <ProjectCard title="项目详情" :request-close="requestClose">
+  <ProjectCard title="项目详情" collapsible :request-close="requestClose">
     <template #hint><QuickHelp label="项目编辑提示" below>修改后切换字段或关闭会先保存<br>保存失败时保留输入<br>点“取消”只放弃当前未提交修改</QuickHelp></template>
       <ProjectDetail ref="detail" :project="props.project" :can-edit="canEdit" :available-tags="availableTags" :save-project="saveProject" :save-favorite="saveFavorite" :delete-project="deleteProject" @pin="emit('pin', $event)" @close="requestClose" />
 

@@ -286,7 +286,7 @@ function guardClick(event) {
       <button v-if="hasOverflow" type="button" class="all-dates text-button" aria-haspopup="dialog"
         @click="showAll = true">全部 {{ count }} 个</button>
     </div>
-    <ProjectCard v-if="showAll" :title="`全部重要日 · ${count} 个`" :request-close="closeAll">
+    <ProjectCard v-if="showAll" :title="`全部重要日 · ${count} 个`" collapsible :request-close="closeAll">
       <div class="date-picker">
         <button v-for="item in items" :key="item.id" type="button" class="date-choice"
           :aria-current="item.id === current?.id ? 'date' : undefined" @click="selectFromList(item)">

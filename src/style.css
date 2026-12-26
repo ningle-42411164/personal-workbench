@@ -245,6 +245,7 @@ input:focus, select:focus { border-color: var(--primary); }
 .project-dialog::backdrop { background: #152e2870; }
 .project-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .project-dialog-title { display:inline-flex; align-items:center; gap:4px; margin:0; }
+.project-dialog .collapse-title { padding:0; color:inherit; background:transparent; font:inherit; text-align:left; overflow-wrap:anywhere; }
 .project-dialog-head .project-close { flex: 0 0 44px; width: 44px; height: 44px; border-radius: 8px; }
 .project-dialog .project-detail { margin-top: 12px; }
 .project-dialog .project-field-row { grid-template-columns: 100px minmax(0, 1fr); }
@@ -345,6 +346,9 @@ footer { margin-top: 28px; font-size: 13px; line-height: 1.7; }
 .project-disclosure { display:flex; align-items:center; justify-content:space-between; width:100%; background:transparent; color:var(--primary); padding:8px 0; font-size:14px; }
 .project-options { padding-top:10px; }
 @media (max-width:480px) {
+  /* 定时卡就地展开时固定抽屉高度，避免再次点原标题的位置误选周期。 */
+  .project-dialog.create-sheet:has(.schedule-manager) { height:min(85dvh, calc(var(--card-height,100dvh) - 8px)); }
+  .create-sheet .project-dialog-body:has(.schedule-manager) { flex:1; }
   .project-dialog.create-sheet {
     top:var(--card-bottom,100dvh); transform:translateY(-100%); width:100%;
     max-height:min(85dvh, calc(var(--card-height,100dvh) - 8px));

@@ -33,8 +33,8 @@ const time = stamp => new Date(stamp).toLocaleString();
           @click="emit('restore', item.id, item.trashedAt)">恢复</button>
       </article>
     </div>
-    <ProjectCard v-if="detail" title="已删除事项" :request-close="() => selected = null">
-      <h3>{{ name(detail) }}</h3>
+    <ProjectCard v-if="detail" title="已删除事项" collapsible :request-close="() => selected = null">
+      <h3><button type="button" class="collapse-title" :aria-label="'收起已删除事项 '+name(detail)" @click="selected=null">{{ name(detail) }}</button></h3>
       <p>{{ labels[detail.type] }}<template v-if="itemStateLabel(detail)"> · {{ itemStateLabel(detail) }}</template></p>
       <p>创建于 {{ time(detail.createdAt) }} · 删除于 {{ time(detail.trashedAt) }}</p>
       <p v-if="detail.tags.length">{{ detail.tags.join('、') }}</p>
