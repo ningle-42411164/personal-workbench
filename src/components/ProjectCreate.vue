@@ -14,7 +14,6 @@ const emit = defineEmits(['close']);
 const initial = { title: props.seed?.title ?? '', tags: [...(props.seed?.tags ?? [])], status: '', startDate: '', dueDate: '', currentSituation: '', nextStep: '' };
 const draft = ref(structuredClone(initial));
 const tagChoices = computed(() => [...new Set([...props.availableTags, ...initial.tags])]);
-const expanded = ref(false);
 const error = ref('');
 const errorMessage = ref(null);
 async function showError(message) {
@@ -51,19 +50,14 @@ async function save() {
 </script>
 
 <template>
-  <ProjectCard title="新增项目" sheet focus-input :request-close="requestClose">
+  <ProjectCard title="新增项目" focus-input :request-close="requestClose">
   <form class="category-add-form project-edit" @submit.prevent="save">
     <label>项目名称<input v-model="draft.title" required maxlength="150" :disabled="!canEdit || saving"></label>
-    <button type="button" class="project-disclosure" :aria-expanded="expanded" :aria-label="expanded ? '收起详情' : '展开详情、标签和日期'" @click="expanded = !expanded">
-      {{ expanded ? '收起详情' : '展开详情、标签和日期' }}<span aria-hidden="true">{{ expanded ? '−' : '＋' }}</span>
-    </button>
-    <div v-if="expanded" class="project-options">
-      <label>当前情况<textarea v-model="draft.currentSituation" rows="3" :disabled="!canEdit || saving"></textarea></label>
-      <label>下一步<textarea v-model="draft.nextStep" rows="3" :disabled="!canEdit || saving"></textarea></label>
-      <label>状态<select v-model="draft.status" :disabled="!canEdit || saving"><option value="" disabled hidden>选择状态（可留空）</option><option value="active">进行中</option><option value="paused">暂停中</option><option value="done">已完成</option></select></label>
-      <fieldset class="project-tag-picker"><legend>用户标签</legend><p v-if="!tagChoices.length" class="empty">当前没有已保存的用户标签。</p><div class="project-choice-list"><label v-for="tag in tagChoices" :key="tag"><input v-model="draft.tags" type="checkbox" :value="tag" :disabled="!canEdit || saving">#{{ tag.replace(/^#+/, '') }}</label></div></fieldset>
-      <div class="project-date-fields"><label>开始日期<input v-model="draft.startDate" type="date" :disabled="!canEdit || saving"></label><label>预计截止日期<input v-model="draft.dueDate" type="date" :disabled="!canEdit || saving"></label></div>
-    </div>
+    <label>当前情况<textarea v-model="draft.currentSituation" rows="3" :disabled="!canEdit || saving"></textarea></label>
+    <label>下一步<textarea v-model="draft.nextStep" rows="3" :disabled="!canEdit || saving"></textarea></label>
+    <label>状态<select v-model="draft.status" :disabled="!canEdit || saving"><option value="" disabled hidden>选择状态（可留空）</option><option value="active">进行中</option><option value="paused">暂停中</option><option value="done">已完成</option></select></label>
+    <fieldset class="project-tag-picker"><legend>用户标签</legend><p v-if="!tagChoices.length" class="empty">当前没有已保存的用户标签。</p><div class="project-choice-list"><label v-for="tag in tagChoices" :key="tag"><input v-model="draft.tags" type="checkbox" :value="tag" :disabled="!canEdit || saving">#{{ tag.replace(/^#+/, '') }}</label></div></fieldset>
+    <div class="project-date-fields"><label>开始日期<input v-model="draft.startDate" type="date" :disabled="!canEdit || saving"></label><label>预计截止日期<input v-model="draft.dueDate" type="date" :disabled="!canEdit || saving"></label></div>
     <p v-if="error" ref="errorMessage" class="error" role="alert">{{ error }}</p>
     <div class="form-buttons"><button type="button" class="secondary" :disabled="saving" @click="requestClose">取消</button><button :disabled="!canEdit || saving">保存</button></div>
   </form>

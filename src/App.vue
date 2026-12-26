@@ -25,7 +25,6 @@ import LaunchSplash from './components/LaunchSplash.vue';
 import ImportantDateForm from './components/ImportantDateForm.vue';
 import ImportantDateDeck from './components/ImportantDateDeck.vue';
 import SuccessMessages from './components/SuccessMessages.vue';
-import FavoriteStar from './components/FavoriteStar.vue';
 import ItemDate from './components/ItemDate.vue';
 import PinnedMark from './components/PinnedMark.vue';
 import SyncSymbol from './components/SyncSymbol.vue';
@@ -186,9 +185,6 @@ const categories = [
 // 草稿、选中的详情和折叠状态只服务当前页面，不写入备份；刷新回到默认浏览状态。
 const expandedCategories = ref({ note: false, waiting: false, creation: false, shopping: false });
 const addingCategory = ref(null);
-// 未挂载时没有该键；再次点加号只隐藏输入，提交或取消后才移除草稿。
-const inlineOpen = ref({});
-const settingsOpen = ref(false);
 const projectSource = ref(null), projectSeed = ref(null);
 const selectedNoteId = ref(null);
 const conversionType = ref('todo');
@@ -646,28 +642,6 @@ function onQuickTypeChange() {
   urgent.value = false;
 }
 
-async function toggleInline(type) {
-  if (!canEditLocal.value) return;
-  const visible = type === 'routine' || (type === 'todo' ? showOpenTodos.value : expandedCategories.value[type]);
-  if (visible && inlineOpen.value[type]) {
-    inlineOpen.value[type] = false;
-    return;
-  }
-  if (sorting.value === type) sorting.value = null;
-  if (type === 'todo') showOpenTodos.value = true;
-  else if (type !== 'routine') expandedCategories.value[type] = true;
-  inlineOpen.value[type] = true;
-  await nextTick();
-  const input = document.getElementById('add-' + type);
-  input?.focus({ preventScroll: true });
-  input?.scrollIntoView({ block: 'nearest' });
-}
-
-function closeInline(type) {
-  delete inlineOpen.value[type];
-  document.getElementById('add-trigger-' + type)?.focus({ preventScroll: true });
-}
-
 function openCategoryForm(type) {
   if (canEditLocal.value) addingCategory.value = type;
 }
@@ -892,14 +866,7 @@ async function confirmImport() {
       :undo="undoCompletion" @close="managerOpen=false" />
     <SuccessMessages ref="successMessages" @locate="locateCompleted" />
     <CelebrationEffects ref="celebrationEffects" @open="openAchievement" />
-    <header>
-      <div class="header-row">
-        <span class="eyebrow">Personal Workbench · {{ PRODUCT.label }} {{ PRODUCT.version }}</span>
-        <button type="button" class="settings-trigger" aria-label="设置" aria-haspopup="dialog" @click="settingsOpen = true"><span aria-hidden="true">⚙</span> 设置</button>
-        <SyncSymbol :snapshot="syncSnapshot" :status="syncStatus" :auth="cloudState.auth" :local-fallback="localFallback" />
-      </div>
-      <h1>欢迎回来，从哪里开始干活？</h1>
-    </header>
+    <header><SyncSymbol :snapshot="syncSnapshot" :status="syncStatus" :auth="cloudState.auth" :local-fallback="localFallback" /><span class="eyebrow">Personal Workbench · {{ PRODUCT.label }} {{ PRODUCT.version }}</span><h1>欢迎回来，从哪里开始干活？</h1></header>
     <div v-if="needRefresh" class="notice">有新版本可用。<button @click="updateServiceWorker()">更新应用</button></div>
     <!-- 原首页继续使用同一个 v2 集合；所有者连接后八类事项由事务队列同步，未连接访客只保存本机。 -->
     <section class="routine-strip" aria-label="日常持续">
@@ -911,9 +878,8 @@ async function confirmImport() {
           <span v-else-if="!routines.length" class="routine-empty">还没有日常提醒</span>
         </div>
         <button type="button" class="routine-scheduled" :class="{due:dueCount}" aria-haspopup="dialog" @click="managerOpen=true">定时{{ dueCount ? ' '+dueCount : '' }}</button>
-        <button type="button" class="mini-add" :disabled="!canEditLocal" id="add-trigger-routine" aria-label="添加日常持续" :aria-expanded="!!inlineOpen.routine" @click="toggleInline('routine')">+</button>
+        <button type="button" class="mini-add" :disabled="!canEditLocal" id="add-trigger-routine" aria-label="添加日常持续" aria-haspopup="dialog" @click="openCategoryForm('routine')">+</button>
       </div>
-      <ItemCreate v-if="inlineOpen.routine !== undefined" v-show="inlineOpen.routine" inline type="routine" :can-edit="canEditLocal" :save-item="saveNewItem" @close="closeInline('routine')" />
       <RoutineEditor v-if="editingRoutine" ref="routineEditor" from-title :key="editingRoutine.id" :item="editingRoutine"
         :can-edit="canEditLocal" :save-item="saveRoutine" :delete-item="deleteItem" @close="editingRoutine=null" />
     </section>
@@ -943,7 +909,6 @@ async function confirmImport() {
       </div>
       <p v-if="quickError && !quickOpen && quickError !== message" role="alert" class="error">{{ quickError }}</p>
     </form>
-    <GlobalSearch :items="personalItems" :message="searchMessage" @locate="locateSearch" />
     <ProjectCard v-if="quickOpen && !projectSource" title="快速记录" focus-input :request-close="requestQuickClose">
       <template #hint>
         <QuickHelp below>{{ quickType === 'default' ? '默认存入随笔；勾选“录入待办”后存入待办。' : '勾选“优先处理”会为所选分类的事项添加优先处理标记。' }}</QuickHelp>
@@ -1007,9 +972,8 @@ async function confirmImport() {
       <div class="category-heading">
         <button type="button" class="category-expand" :aria-expanded="showOpenTodos" :aria-label="`${showOpenTodos ? '收起' : '展开'}待办`" @click="toggleCategory('todo')"><CategoryChevron :expanded="showOpenTodos" /><span>待办</span><small v-if="!showOpenTodos">{{ openTodos.length }}</small></button>
         <SortToggle :active="sorting === 'todo'" @click="toggleSort('todo')" />
-        <button type="button" class="mini-add" :disabled="!canEditLocal" id="add-trigger-todo" aria-label="添加待办" :aria-expanded="!!inlineOpen.todo && showOpenTodos" @click="toggleInline('todo')">+</button>
+        <button type="button" class="mini-add" :disabled="!canEditLocal" id="add-trigger-todo" aria-label="添加待办" aria-haspopup="dialog" @click="openCategoryForm('todo')">+</button>
       </div>
-      <ItemCreate v-if="inlineOpen.todo !== undefined" v-show="inlineOpen.todo && showOpenTodos" inline type="todo" :can-edit="canEditLocal" :save-item="saveNewItem" @close="closeInline('todo')" />
       <p v-if="showOpenTodos && !openTodos.length" class="empty">这里暂时没有待办。</p>
       <SortList :can-edit="canEditLocal" v-if="sorting === 'todo'" :items="sortRows('todo')" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
       <OrdinaryItem v-else :available-tags="catalog.sorted" :today="today" @pin="pinRow" v-for="(task, index) in visibleOpenTodos" :key="task.id" :id="'item-' + task.id" :class="{located:highlighted === task.id}" @return-note="sendBack(task)" :ref="el=>registerEditor(task.id,el)" :item="task" :can-edit="canEditLocal" :expanded="selectedTodoId === task.id" :ellipsis="!showOpenTodos && openTodos.length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(task)" @complete="toggleTask(task)" @delete="deleteItem(task)" />
@@ -1040,12 +1004,8 @@ async function confirmImport() {
         </button>
         <SortToggle :active="sorting === category.type" @click="toggleSort(category.type)" />
         <button type="button" class="mini-add" :disabled="!canEditLocal" :id="'add-trigger-' + category.type" :aria-label="'添加' + category.label"
-          :aria-haspopup="category.type === 'creation' ? 'dialog' : undefined"
-          :aria-expanded="category.type === 'creation' ? undefined : !!inlineOpen[category.type] && expandedCategories[category.type]"
-          @click="category.type === 'creation' ? openCategoryForm(category.type) : toggleInline(category.type)">+</button>
+          aria-haspopup="dialog" @click="openCategoryForm(category.type)">+</button>
       </div>
-      <ItemCreate v-if="inlineOpen[category.type] !== undefined" v-show="inlineOpen[category.type] && expandedCategories[category.type]" inline :type="category.type"
-        :can-edit="canEditLocal" :save-item="saveNewItem" @close="closeInline(category.type)" />
       <p v-if="!categoryItems(category.type).length" class="empty">{{ category.type === 'note' ? '随手记下的内容会出现在这里。' : `还没有${category.label}记录。` }}</p>
       <SortList :can-edit="canEditLocal" v-if="sorting === category.type" :items="sortRows(category.type)" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
       <OrdinaryItem v-else :available-tags="catalog.sorted" :today="today" @pin="pinRow" v-for="(item, index) in visibleCategoryItems(category.type)" :key="item.id" :id="'item-' + item.id" :class="{located:highlighted === item.id}" :ref="el=>registerEditor(item.id,el)" :item="item" :can-edit="canEditLocal" :expanded="item.type === 'note' ? selectedNoteId === item.id : selectedDetailId === item.id" :ellipsis="!expandedCategories[category.type] && categoryItems(category.type).length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(item)" @complete="toggleTask(item)" @delete="deleteItem(item)">
@@ -1070,14 +1030,12 @@ async function confirmImport() {
       <div v-if="showCompleted">
         <p v-if="!completedCount" class="empty">还没有已完成的事项。</p>
         <template v-for="item in visibleCompletedItems" :key="item.id">
-        <OrdinaryItem v-if="item.type !== 'project'" :id="'completed-' + item.id" :class="{ located:highlighted === item.id }" :ref="el=>registerEditor(item.id,el)" :item="item" :can-edit="canEditLocal" :expanded="selectedTodoId === item.id" :save-item="saveOrdinaryItem" :save-favorite="saveFavorite" @editing="protectOrdinary" @expand="expandOrdinary(item)" @complete="toggleTask(item)" @delete="deleteItem(item)" />
+        <OrdinaryItem v-if="item.type !== 'project'" :available-tags="catalog.sorted" :id="'completed-' + item.id" :class="{ located:highlighted === item.id }" :ref="el=>registerEditor(item.id,el)" :item="item" :can-edit="canEditLocal" :expanded="selectedTodoId === item.id" :save-item="saveOrdinaryItem" :save-favorite="saveFavorite" @editing="protectOrdinary" @expand="expandOrdinary(item)" @complete="toggleTask(item)" @delete="deleteItem(item)" />
         <article v-else :id="'completed-' + item.id" :class="{ located:highlighted === item.id }" class="category-row completed-project">
           <div class="project-heading-row">
             <div class="item-line"><button type="button" class="category-title project-list-trigger" :aria-label="item.title ? undefined : '打开已完成的空名称项目详情'" :aria-expanded="selectedProjectId === item.id" @click="toggleProjectDetails(item.id)">{{ item.title }}<span v-for="tag in item.tags" :key="tag" class="project-user-tag">#{{ tag.replace(/^#+/, '') }}</span></button><span v-if="item.priority === true" class="urgent-mark item-status">优先处理</span></div>
           </div>
           <p class="project-next-step">{{ item.nextStep }}</p>
-          <FavoriteStar :item="item" :disabled="!canEditLocal" :save-favorite="saveFavorite" />
-          <button type="button" class="danger delete-button compact-action" :disabled="!canEditLocal" @click="deleteItem(item)">删除</button>
         </article>
         </template>
         <div class="completed-actions">
@@ -1091,43 +1049,38 @@ async function confirmImport() {
       :save-item="saveNewItem" @close="addingCategory = null" />
     <ProjectCreate ref="projectCreate" v-if="projectSource" :seed="projectSeed" :can-edit="canEditLocal"
       :available-tags="availableProjectTags" :save-project="createFullProject" @close="projectSource = null" />
-    <ProjectCard v-if="settingsOpen" title="设置" collapsible :request-close="() => settingsOpen = false">
-      <div class="settings-list">
-        <div class="footer-row">
-          <div class="footer-label">备份<QuickHelp label="备份说明" below>导出包含当前完整事项。导入会替换本机记录，已有同步绑定时不可整份替换。清除网站数据会删除本机记录和未补传修改。</QuickHelp></div>
-          <div class="footer-actions"><button type="button" :disabled="!canEditLocal" @click="exportTasks">导出备份</button><button type="button" :disabled="!canEditLocal" aria-haspopup="dialog" @click="openImport">导入备份</button></div>
-        </div>
-        <p v-if="importError && !importOpen" class="error" role="alert">{{ importError }}</p>
-        <div class="footer-row">
-          <div class="footer-label">启动动画<QuickHelp label="启动动画说明">开关在下次进入时生效，每次会话播放一次。</QuickHelp></div>
-          <div class="footer-actions"><button type="button" role="switch" aria-label="启动动画" :aria-checked="splashEnabled" @click="toggleSplashPreference">{{ splashEnabled ? '开启' : '关闭' }}</button></div>
-        </div>
-        <div class="footer-row theme-row">
-          <span class="footer-label" id="theme-label">夜间模式</span>
-          <div class="footer-actions theme-options" role="group" aria-labelledby="theme-label">
-            <button v-for="option in [{ value: 'system', label: '跟随系统' }, { value: 'light', label: '日间' }, { value: 'dark', label: '夜间' }]" :key="option.value" type="button" :aria-pressed="themeMode === option.value" @click="selectTheme(option.value)">{{ option.label }}</button>
-          </div>
-        </div>
-        <p v-if="themeError" class="error" role="alert">{{ themeError }}</p>
-        <p v-if="splashPreferenceError" class="error" role="alert">{{ splashPreferenceError }}</p>
-        <div v-if="!OFFLINE" class="footer-row">
-          <div class="footer-label">云端连接<QuickHelp label="云端连接说明">云端仅供所有者连接。连接后，支持的事项会自动同步，日常无需手动上传；本机功能无需登录。</QuickHelp></div>
-          <div class="footer-actions"><button type="button" aria-haspopup="dialog" @click="cloudSettingsOpen = true">设置</button></div>
-        </div>
-        <div class="footer-row"><span class="footer-label">标签自动匹配</span><div class="footer-actions"><button type="button" aria-haspopup="dialog" @click="tagRulesOpen = true">设置</button></div></div>
-        <div class="footer-row"><span class="footer-label">成就馆</span><div class="footer-actions"><button type="button" aria-haspopup="dialog" @click="openAchievement()">查看</button></div></div>
-        <p v-if="tagRulesError" class="error" role="alert">{{ tagRulesError }}</p>
-      </div>
-    </ProjectCard>
-    <ProjectCard v-if="!OFFLINE" title="云端连接" :open="cloudSettingsOpen" :request-close="() => cloudSettingsOpen = false">
-      <CloudConnection v-if="!OFFLINE" :offline-summary="repeatedOffline" :state="cloudState" @login="cloud.login()" @enable-write="cloud.login({ write: true })" @resume="cloud.resumeConnection()" @logout="cloud.logout" />
-      <SyncSettings v-if="!OFFLINE" :suppress-status-message="repeatedOffline" :snapshot="syncSnapshot" :status="syncStatus" :connection="cloudState" :owner-phone="sync.ownerPhone" @enabled="sync.enabled" @resolve="sync.resolve" />
-    </ProjectCard>
     <footer class="workbench-footer">
-      <div>Personal Workbench · {{ PRODUCT.label }} {{ PRODUCT.version }}</div>
+      <div class="footer-row">
+        <div class="footer-label">备份<QuickHelp label="备份说明">导出包含当前完整事项。导入会替换本机记录，已有同步绑定时不可整份替换。清除网站数据会删除本机记录和未补传修改。</QuickHelp></div>
+        <div class="footer-actions"><button type="button" :disabled="!canEditLocal" @click="exportTasks">导出备份</button><button type="button" :disabled="!canEditLocal" aria-haspopup="dialog" @click="openImport">导入备份</button></div>
+      </div>
+      <p v-if="importError && !importOpen" class="error" role="alert">{{ importError }}</p>
+      <div class="footer-row">
+        <div class="footer-label">启动动画<QuickHelp label="启动动画说明">开关在下次进入时生效，每次会话播放一次。</QuickHelp></div>
+        <div class="footer-actions"><button type="button" role="switch" aria-label="启动动画" :aria-checked="splashEnabled" @click="toggleSplashPreference">{{ splashEnabled ? '开启' : '关闭' }}</button></div>
+      </div>
+      <div class="footer-row theme-row">
+        <span class="footer-label" id="theme-label">夜间模式</span>
+        <div class="footer-actions theme-options" role="group" aria-labelledby="theme-label">
+          <button v-for="option in [{ value: 'system', label: '跟随系统' }, { value: 'light', label: '日间' }, { value: 'dark', label: '夜间' }]" :key="option.value" type="button" :aria-pressed="themeMode === option.value" @click="selectTheme(option.value)">{{ option.label }}</button>
+        </div>
+      </div>
+      <p v-if="themeError" class="error" role="alert">{{ themeError }}</p>
+      <p v-if="splashPreferenceError" class="error" role="alert">{{ splashPreferenceError }}</p>
+      <div v-if="!OFFLINE" class="footer-row">
+        <div class="footer-label">云端连接<QuickHelp label="云端连接说明">云端仅供所有者连接。连接后，支持的事项会自动同步，日常无需手动上传；本机功能无需登录。</QuickHelp></div>
+        <div class="footer-actions"><button type="button" aria-haspopup="dialog" @click="cloudSettingsOpen = true">设置</button></div>
+      </div>
+      <ProjectCard v-if="!OFFLINE" title="云端连接" :open="cloudSettingsOpen" :request-close="() => cloudSettingsOpen = false">
+        <CloudConnection v-if="!OFFLINE" :offline-summary="repeatedOffline" :state="cloudState" @login="cloud.login()" @enable-write="cloud.login({ write: true })" @resume="cloud.resumeConnection()" @logout="cloud.logout" />
+        <SyncSettings v-if="!OFFLINE" :suppress-status-message="repeatedOffline" :snapshot="syncSnapshot" :status="syncStatus" :connection="cloudState" :owner-phone="sync.ownerPhone" @enabled="sync.enabled" @resolve="sync.resolve" />
+      </ProjectCard>
+      <div class="footer-row"><span class="footer-label">标签自动匹配</span><div class="footer-actions"><button type="button" aria-haspopup="dialog" @click="tagRulesOpen = true">设置</button></div></div>
+      <div class="footer-row"><span class="footer-label">成就馆</span><div class="footer-actions"><button type="button" aria-haspopup="dialog" @click="openAchievement()">查看</button></div></div>
+      <p v-if="tagRulesError" class="error" role="alert">{{ tagRulesError }}</p>
+      <GlobalSearch :items="personalItems" :message="searchMessage" @locate="locateSearch" />
       <nav class="workbench-links" aria-label="项目与反馈">
-        Made by <a href="https://ningle.app" target="_blank" rel="noopener noreferrer">Ningle</a> ·
-        <a href="https://github.com/ningle-42411164/personal-workbench" target="_blank" rel="noopener noreferrer">GitHub</a> ·
+        <a href="https://github.com/ningle-42411164/personal-workbench" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
         <a href="https://github.com/ningle-42411164/personal-workbench/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
       </nav>
     </footer>
