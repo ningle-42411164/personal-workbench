@@ -14,7 +14,14 @@ watch(query, value => { if (!value.trim()) completedOnly.value = false; });
       <label class="search-filter"><input v-model="completedOnly" type="checkbox">仅已完成</label>
       <p v-if="message" role="status">{{ message }}</p>
       <ul class="search-results" aria-label="搜索结果">
-        <li v-for="item in results" :key="item.id"><button type="button" :data-result-id="item.id" @click="$emit('locate', item.id)"><span>{{ item.title || '未命名项目' }}</span><small>{{ typeLabels[item.type] }}<template v-if="itemStateLabel(item)"> · {{ itemStateLabel(item) }}</template></small></button></li>
+        <li v-for="item in results" :key="item.id">
+          <button type="button" :data-result-id="item.id" @click="$emit('locate', item.id)">
+            <span>{{ item.title || '未命名项目' }}</span>
+            <small>{{ typeLabels[item.type] }}<template v-if="itemStateLabel(item)"> · {{ itemStateLabel(item) }}</template>
+              <template v-for="tag in item.tags" :key="tag"> #{{ tag.replace(/^#+/, '') }}</template>
+            </small>
+          </button>
+        </li>
       </ul>
       <p v-if="!results.length">没有匹配的事项。</p>
     </template>

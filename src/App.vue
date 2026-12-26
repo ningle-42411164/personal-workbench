@@ -13,7 +13,10 @@ import {PRODUCT,OFFLINE} from './product.js';
 import QuickTagPicker from './components/QuickTagPicker.vue';
 import { sortedCompleted, completedBatchLimit, toggleFavorite } from './data/completedItems.js';
 import TagRuleSettings from './components/TagRuleSettings.vue';
-import { readTagRules, writeTagRules, matchedTags } from './data/tagRules.js';
+import TagBubbles from './components/TagBubbles.vue';
+import TagManager from './components/TagManager.vue';
+import { readTagRules, validateTagRules } from './data/tagRules.js';
+import { tagCatalog, suggestTags, replaceTag, changeTagSettings } from './data/quickTags.js';
 import GlobalSearch from './components/GlobalSearch.vue';
 import CategoryChevron from './components/CategoryChevron.vue';
 import ProjectCard from './components/ProjectCard.vue';
@@ -41,7 +44,7 @@ import { useSyncWorkbench } from './sync/useSyncWorkbench.js';
 import { equal } from './sync/syncStore.js';
 import { isKnownTestRecord } from './sync/knownTestRecords.js';
 import { useCloudWorkbench, fallbackNotice, localFallback } from './cloud/useCloudWorkbench.js';
-import { normalizeUserTags, availableUserTags } from './data/userTags.js';
+import { normalizeUserTags } from './data/userTags.js';
 import { readSplashEnabled, writeSplashEnabled } from './data/splashPreference.js';
 import { COMPLETABLE_TYPES, moveNote, createImportantDate, updateImportantDate, createNote, createSimpleItem, createTodo, emptyWorkbenchData, isCalendarDate, readWorkbenchData, toggleTodo, validateWorkbenchData } from './data/workbenchData.js';
 
@@ -106,10 +109,17 @@ const quickType = ref('default');
 // 标签随整份草稿保留；收起和切换类型不清空，保存成功才清空。
 const quickTags = ref([]);
 const tagPickerOpen = ref(false), tagRulesOpen = ref(false), removedQuickTags = ref([]);
-const tagRules = ref([]), tagRulesError = ref('');
-try { tagRules.value = readTagRules(); } catch { tagRulesError.value = '本机标签规则读取失败，原设置未覆盖。'; }
-const selectedQuickTags = computed(() => normalizeUserTags([...quickTags.value,
-  ...matchedTags(title.value, tagRules.value, availableProjectTags.value, removedQuickTags.value)]));
+const tagManagerOpen = ref(false);
+const initialTags = { enabled:true, rules:[] };
+let legacyError = '';
+try { initialTags.rules = readTagRules(); } catch { legacyError = '本机标签规则读取失败，原设置未覆盖。'; }
+const tagSettings = computed(() => syncSnapshot.value?.tagSettings ?? initialTags);
+const tagRulesError = computed(() => syncSnapshot.value?.tagSettings ? '' : legacyError);
+const catalog = computed(() => tagCatalog(personalItems.value, tagSettings.value));
+const availableProjectTags = computed(() => catalog.value.names);
+const quickSelection = computed(() => suggestTags(title.value, tagSettings.value, availableProjectTags.value,
+  quickTags.value, removedQuickTags.value));
+const selectedQuickTags = computed(() => quickSelection.value.tags);
 function selectQuickTag(tag) {
   quickTags.value = normalizeUserTags([...quickTags.value, tag]);
   removedQuickTags.value = removedQuickTags.value.filter(value => value !== tag);
@@ -118,7 +128,37 @@ function removeQuickTag(tag) {
   quickTags.value = quickTags.value.filter(value => value !== tag);
   removedQuickTags.value = [...new Set([...removedQuickTags.value, tag])];
 }
-function saveTagRules(rules) { writeTagRules(rules); tagRules.value = rules; tagRulesError.value = ''; }
+async function saveTagSettings(settings, items = workbenchData.value.items) {
+  if (tagRulesError.value) throw new Error(tagRulesError.value);
+  if (!await saveTasks(items, undefined, undefined, settings)) throw new Error(message.value || '标签设置未保存。');
+}
+async function toggleAutoTags() {
+  try { await saveTagSettings({ ...tagSettings.value, enabled:!tagSettings.value.enabled }); }
+  catch (error) { quickError.value = error.message; }
+}
+function saveTagRules(rules) {
+  return saveTagSettings({ ...tagSettings.value, rules:validateTagRules(rules) });
+}
+async function changeTag({ source, target, revision }) {
+  if (revision !== localRevision) throw new Error('记录已更新，请取消后重新核对影响范围。');
+  if (Object.keys(editingOrdinary.value).length) throw new Error('请先保存或取消正在编辑的事项。');
+  const now = new Date().toISOString();
+  const replace = tags => replaceTag(tags, source, target);
+  const items = workbenchData.value.items.map(item => {
+    if (item.trashedAt || isKnownTestRecord(item.id)) return item;
+    const tags = normalizeUserTags(item.tags);
+    if (!tags.includes(source)) return item;
+    if (syncSnapshot.value?.blocked?.[item.id]) throw new Error('请先处理关联事项的同步冲突。');
+    return { ...item, tags:replace(tags), updatedAt:now };
+  });
+  await saveTagSettings(changeTagSettings(tagSettings.value, source, target), items);
+  // 弹窗草稿和打开前的快照都要跟随改名，取消弹窗也不能恢复已经删除的标签。
+  quickTags.value = replace(quickTags.value);
+  removedQuickTags.value = replace(removedQuickTags.value).filter(tag => !quickTags.value.includes(tag));
+  const original = inlineDraft.value;
+  original.tags = replace(original.tags);
+  original.removed = replace(original.removed).filter(tag => !original.tags.includes(tag));
+}
 const quickTargetDate = ref('');
 const quickReminderDate = ref('');
 const quickTypes = [
@@ -296,7 +336,7 @@ async function collapseCompleted() {
 const completedCount = computed(() => completedTodos.value.length + completedProjects.value.length);
 const visibleProjects = computed(() => showProjects.value ? projects.value : projectPreview.value ? projects.value.filter(item => item.status !== 'paused').slice(0, 2) : []);
 const visibleOpenTodos = computed(() => showOpenTodos.value ? openTodos.value : []);
-const availableProjectTags = computed(() => availableUserTags(personalItems.value));
+
 // 已完成只改变原记录的状态，不搬到另一份数据；这里筛走 done 的事项，已完成区再筛出它们。
 function categoryItems(type) {
   return viewItems.value.filter(item => item.type === type && !item.done).sort(compareRows);
@@ -495,6 +535,7 @@ function openQuick(withTags = false) {
 function requestQuickClose() {
   const original = inlineDraft.value;
   if (localSaving.value || !original) return;
+  if (tagManagerOpen.value) { tagManagerOpen.value = false; return; }
   const dirty = !equal(quickSnapshot(), original) || quickTargetDate.value ||
     quickReminderDate.value || quickType.value !== 'default';
   if (dirty && !window.confirm('放弃弹窗内的修改，保留打开前的快速记录？')) return;
@@ -511,6 +552,7 @@ function clearQuickDraft() {
   quickError.value = '';
   title.value = '';
   quickTags.value = []; removedQuickTags.value = []; tagPickerOpen.value = false;
+  tagManagerOpen.value = false;
   needProcessing.value = false;
   urgent.value = false;
   quickType.value = 'default';
@@ -534,7 +576,7 @@ async function createFullProject(project) {
 // 先确认保存成功，再更新页面，避免出现“看似保存但实际丢失”。
 // 这个 saveTasks 仍负责浏览器保存和 Vue 状态；现在等待 IndexedDB 把事项与队列一起提交。
 // 网络发送在保存成功之后自动安排，断网不影响本机事务成功。
-async function saveTasks(nextTasks, localAction, routineUndo) {//nextTasks是这个函数接收的参数
+async function saveTasks(nextTasks, localAction, routineUndo, tagSettings) {//nextTasks是这个函数接收的参数
   if (!canEditLocal.value) return false;
   localSaving.value = true;
   try {
@@ -552,7 +594,8 @@ async function saveTasks(nextTasks, localAction, routineUndo) {//nextTasks是这
       equal(nextTasks.find(item => item.id === id), previous.get(id)));
     // 仍保存完整 v2 内容，队列存放在独立元数据中。
     const saved = await sync.save(nextData, localRevision, {
-      localAction, expectedVersions, routineUndo, reminderNow: new Date().toISOString(), skipReminderIds,
+      localAction, expectedVersions, routineUndo, tagSettings,
+      reminderNow: tagSettings ? undefined : new Date().toISOString(), skipReminderIds,
     });
     workbenchData.value = saved.data; localRevision = saved.revision;//事务成功后再更新页面
     message.value = '';
@@ -869,14 +912,15 @@ async function confirmImport() {
       <div class="quick-heading">
         <label for="task-title">快速记录</label>
         <QuickHelp>默认存入随笔，勾选“录入待办”后存入待办。</QuickHelp>
+        <TagBubbles v-if="selectedQuickTags.length" :tags="selectedQuickTags" :suggested="quickSelection.suggested"
+          :manual="quickTags" :disabled="!canEditLocal" @remove="removeQuickTag" />
+        <button type="button" role="switch" aria-label="快捷标签" :aria-checked="tagSettings.enabled" class="text-button quick-auto"
+          :disabled="!canEditLocal" @click="toggleAutoTags">自动 {{ tagSettings.enabled ? '开' : '关' }}</button>
         <button type="button" class="text-button quick-tag-entry" aria-haspopup="dialog"
           :disabled="!canEditLocal" @click="openQuick(true)">标签</button>
       </div>
       <input id="task-title" v-model="title" maxlength="150" placeholder="记录一下..." :disabled="!canEditLocal">
-      <div v-if="selectedQuickTags.length" class="quick-tag-selection" aria-label="本次记录标签">
-        <button v-for="tag in selectedQuickTags" :key="tag" type="button" class="secondary"
-          :aria-label="'移除标签 ' + tag" :disabled="!canEditLocal" @click="removeQuickTag(tag)">#{{ tag }} ×</button>
-      </div>
+
       <div class="quick-entry-actions">
         <div class="quick-options">
           <label><input v-model="needProcessing" :disabled="!canEditLocal" type="checkbox">录入待办</label>
@@ -896,14 +940,18 @@ async function confirmImport() {
         <QuickHelp below>{{ quickType === 'default' ? '默认存入随笔；勾选“录入待办”后存入待办。' : '勾选“优先处理”会为所选分类的事项添加优先处理标记。' }}</QuickHelp>
       </template>
       <!-- v-model 维护输入草稿；submit.prevent 阻止浏览器刷新页面，保存流程由 addTask 接管。 -->
-      <form class="quick-form" @submit.prevent="addTask">
+      <TagManager v-if="tagManagerOpen" :catalog="catalog" :settings="tagSettings" :revision="syncSnapshot.revision"
+        :disabled="!canEditLocal" :change-tag="changeTag" :save-rules="saveTagRules" @back="tagManagerOpen=false" />
+      <form v-else class="quick-form" @submit.prevent="addTask">
         <div class="quick-heading">
           <label for="quick-dialog-title">记录内容<span v-if="quickTypeLabel"> · {{ quickTypeLabel }}</span></label>
+          <TagBubbles v-if="selectedQuickTags.length" :tags="selectedQuickTags" :suggested="quickSelection.suggested"
+            :manual="quickTags" :disabled="!canEditLocal" @remove="removeQuickTag" />
           <button type="button" class="text-button quick-tag-entry" :aria-expanded="tagPickerOpen" @click="tagPickerOpen = !tagPickerOpen">标签</button>
         </div>
         <input id="quick-dialog-title" v-model="title" maxlength="150" placeholder="记录一下..." :disabled="!canEditLocal">
-        <div v-if="selectedQuickTags.length" class="quick-tag-selection" aria-label="本次记录标签"><button v-for="tag in selectedQuickTags" :key="tag" type="button" class="secondary" :aria-label="'移除标签 ' + tag" @click="removeQuickTag(tag)">#{{ tag }} ×</button></div>
-        <QuickTagPicker v-if="tagPickerOpen" :available="availableProjectTags" :selected="selectedQuickTags" @select="selectQuickTag" />
+        <QuickTagPicker v-if="tagPickerOpen" manage :available="catalog.sorted" :selected="selectedQuickTags"
+          :disabled="!canEditLocal" @select="selectQuickTag" @manage="tagManagerOpen=true" />
         <div v-if="showMoreOptions" class="more-options">
           <div class="quick-type-options" role="group" aria-label="记录类型">
             <button v-for="option in quickTypes" :key="option.type" type="button" :aria-pressed="quickType === option.type" @click="selectQuickType(option.type)">{{ option.label }}</button>
@@ -955,7 +1003,7 @@ async function confirmImport() {
       <ItemCreate v-if="inlineOpen.todo" v-show="showOpenTodos" inline type="todo" :can-edit="canEditLocal" :save-item="saveNewItem" @close="closeInline('todo')" />
       <p v-if="showOpenTodos && !openTodos.length" class="empty">这里暂时没有待办。</p>
       <SortList :can-edit="canEditLocal" v-if="sorting === 'todo'" :items="sortRows('todo')" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
-      <OrdinaryItem v-else :today="today" @pin="pinRow" v-for="(task, index) in visibleOpenTodos" :key="task.id" :id="'item-' + task.id" :class="{located:highlighted === task.id}" @return-note="sendBack(task)" :ref="el=>registerEditor(task.id,el)" :item="task" :can-edit="canEditLocal" :expanded="selectedTodoId === task.id" :ellipsis="!showOpenTodos && openTodos.length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(task)" @complete="toggleTask(task)" @delete="deleteItem(task)" />
+      <OrdinaryItem v-else :available-tags="catalog.sorted" :today="today" @pin="pinRow" v-for="(task, index) in visibleOpenTodos" :key="task.id" :id="'item-' + task.id" :class="{located:highlighted === task.id}" @return-note="sendBack(task)" :ref="el=>registerEditor(task.id,el)" :item="task" :can-edit="canEditLocal" :expanded="selectedTodoId === task.id" :ellipsis="!showOpenTodos && openTodos.length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(task)" @complete="toggleTask(task)" @delete="deleteItem(task)" />
     </section>
 
     <template v-for="category in [categories[0], {type: 'project'}, ...categories.slice(1)]" :key="category.type">
@@ -991,7 +1039,7 @@ async function confirmImport() {
         :can-edit="canEditLocal" :save-item="saveNewItem" @close="closeInline(category.type)" />
       <p v-if="!categoryItems(category.type).length" class="empty">{{ category.type === 'note' ? '随手记下的内容会出现在这里。' : `还没有${category.label}记录。` }}</p>
       <SortList :can-edit="canEditLocal" v-if="sorting === category.type" :items="sortRows(category.type)" @move="moveRow" @pin="pinRow" @exit="sorting=null" />
-      <OrdinaryItem v-else :today="today" @pin="pinRow" v-for="(item, index) in visibleCategoryItems(category.type)" :key="item.id" :id="'item-' + item.id" :class="{located:highlighted === item.id}" :ref="el=>registerEditor(item.id,el)" :item="item" :can-edit="canEditLocal" :expanded="item.type === 'note' ? selectedNoteId === item.id : selectedDetailId === item.id" :ellipsis="!expandedCategories[category.type] && categoryItems(category.type).length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(item)" @complete="toggleTask(item)" @delete="deleteItem(item)">
+      <OrdinaryItem v-else :available-tags="catalog.sorted" :today="today" @pin="pinRow" v-for="(item, index) in visibleCategoryItems(category.type)" :key="item.id" :id="'item-' + item.id" :class="{located:highlighted === item.id}" :ref="el=>registerEditor(item.id,el)" :item="item" :can-edit="canEditLocal" :expanded="item.type === 'note' ? selectedNoteId === item.id : selectedDetailId === item.id" :ellipsis="!expandedCategories[category.type] && categoryItems(category.type).length > 2 && index === 1" :save-item="saveOrdinaryItem" @editing="protectOrdinary" @expand="expandOrdinary(item)" @complete="toggleTask(item)" @delete="deleteItem(item)">
         <form v-if="selectedNoteId === item.id && !item.convertedToId" class="conversion-form" @submit.prevent="saveNoteConversion(item)">
           <label :for="`convert-${item.id}`">转成</label>
           <select :id="`convert-${item.id}`" v-model="conversionType">
@@ -1075,7 +1123,7 @@ async function confirmImport() {
       </nav>
     </footer>
     <AchievementHall v-if="achievementHallOpen" :archive="achievementArchive" :selected="selectedAchievement" @close="achievementHallOpen = false" @replay="celebrationEffects?.replay($event)" />
-    <TagRuleSettings v-if="tagRulesOpen" :rules="tagRules" :available="availableProjectTags" :save-rules="saveTagRules" @close="tagRulesOpen = false" />
+    <TagRuleSettings v-if="tagRulesOpen" :rules="tagSettings.rules" :available="availableProjectTags" :save-rules="saveTagRules" @close="tagRulesOpen = false" />
     <ProjectCard v-if="importOpen" title="导入备份确认" :request-close="cancelImport">
       <p>导入会用备份内容覆盖本机全部记录，请先保留当前备份。</p>
       <label for="backup-file">选择 JSON 备份</label><input ref="backupInput" id="backup-file" type="file" accept=".json,application/json" :disabled="importing" @change="chooseBackup">

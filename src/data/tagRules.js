@@ -20,8 +20,11 @@ export function writeTagRules(rules, storage = localStorage) {
   storage.setItem(TAG_RULES_KEY, JSON.stringify(validateTagRules(rules)));
 }
 
-export function matchedTags(title, rules, available, removed = []) {
+export function matchingRules(title, rules, available) {
   const text = title.toLocaleLowerCase();
-  return normalizeUserTags(rules.filter(rule => text.includes(rule.keyword.toLocaleLowerCase()) &&
-    available.includes(rule.tag) && !removed.includes(rule.tag)).map(rule => rule.tag));
+  return rules.filter(rule => text.includes(rule.keyword.toLocaleLowerCase()) && available.includes(rule.tag));
+}
+
+export function matchedTags(title, rules, available, removed = []) {
+  return normalizeUserTags(matchingRules(title, rules, available).map(rule => rule.tag).filter(tag => !removed.includes(tag)));
 }

@@ -87,12 +87,12 @@ export function createSyncStore({ indexedDB, storage, name = 'personal-workbench
             next.cursor = '0'; delete next.pull; next.syncScopeVersion = SYNC_SCOPE_VERSION;
           }
           const previous = copy(next.data);
-          const previousAchievements = JSON.stringify(next.achievements);
+          const previousMetadata = JSON.stringify([next.achievements,next.tagSettings]);
           // 回调必须同步；网络和授权刷新不得放进这个事务。
           result = change(next);
           if (result?.then) throw new Error('本机事务不能等待网络。');
           validateWorkbenchData(next.data);
-          if (!equal(previous, next.data) || previousAchievements !== JSON.stringify(next.achievements)) next.revision++;
+          if (!equal(previous, next.data) || previousMetadata !== JSON.stringify([next.achievements,next.tagSettings])) next.revision++;
           changed = before !== JSON.stringify(next);
           store.put(next, 'workbench');
         } catch (error) { failure = error; tx.abort(); }
@@ -116,6 +116,8 @@ export function createSyncStore({ indexedDB, storage, name = 'personal-workbench
       validateWorkbenchData(data);
       const saved = await transact(state => {
         expected(state, revision);
+        // 仅本机设置，与受影响的事项同事务写入，不进入快照或同步队列。
+        if (options.tagSettings) state.tagSettings = copy(options.tagSettings);
         // 撤销必须在事务中再次核对，防止等锁期间跨日或收到云端冲突。
         const anchor = options.routineUndo;
         if (anchor && (state.blocked[anchor.id] || !undoRoutine(currentItem(state,anchor.id),anchor,new Date(now()),equal))) {
