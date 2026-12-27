@@ -1,9 +1,9 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed } from 'vue';
 import { browserTimeZone, isoDay, scheduleDate, setSchedule, weekdays } from '../data/routineSchedule.js';
 import { createRoutine } from '../data/workbenchData.js';
 
-const props = defineProps({ item:Object, canEdit:Boolean, saveItem:Function, deleteItem:Function, fromTitle:Boolean });
+const props = defineProps({ item:Object, canEdit:Boolean, saveItem:Function, deleteItem:Function });
 const emit = defineEmits(['close']);
 const title = ref(props.item?.title ?? ''), field = ref(null), error = ref(''), busy = ref(false);
 const rule = props.item?.schedule;
@@ -38,10 +38,6 @@ async function save() {
   } finally { busy.value = false; }
 }
 async function remove() { if (await props.deleteItem(props.item)) emit('close'); }
-onMounted(() => {
-  // 手机点标题只展开，避免软键盘顶走原触点。点「编辑」或新增仍直接输入。
-  if (!props.fromTitle || !window.matchMedia('(pointer: coarse)').matches) field.value.focus();
-});
 defineExpose({save});
 </script>
 <template>

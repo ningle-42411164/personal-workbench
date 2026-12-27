@@ -103,7 +103,7 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   quickTrigger.focus();
   quickTrigger.click();
   await wait(()=>quickTitle());
-  assert.equal(document.activeElement,quickTitle());
+  assert.equal(document.activeElement,quick().closest('dialog').querySelector('h2.project-dialog-title'));
   assert.equal(quickTitle().value,'项目草稿');
   assert.equal(document.querySelectorAll('#task-title').length,1);
   button('标签',quick()).click();
@@ -114,7 +114,7 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   await tick();
   button('项目',quick()).click();
   await wait(()=>dialog()?.open);
-  assert.equal(document.activeElement,dialog().querySelector('input'));
+  assert.equal(document.activeElement,dialog().querySelector('h2.project-dialog-title'));
   assert.equal(document.querySelectorAll('dialog[open]').length,1);
   assert.equal(dialog().classList.contains('create-sheet'),false);
   assert.equal(dialog().querySelectorAll('textarea').length,2);
@@ -472,7 +472,7 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
     assert.equal(document.querySelector('.inline-create'),null);
     const form = card().querySelector('form');
     const input = form.querySelector('input');
-    assert.equal(document.activeElement,input);
+    assert.equal(document.activeElement,card().querySelector('h2.project-dialog-title'));
     submit(form);
     await wait(()=>form.querySelector('[role=alert]'));
     if (type === 'importantDate') {
@@ -729,7 +729,13 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
     row().querySelector('.todo-title').click();
     await wait(()=>row()?.querySelector('.edit-button'));
     button('编辑',row()).click();
-    await tick();
+    const name = () => row().querySelector('.ordinary-name-editor input');
+    await wait(name);
+    assert.notEqual(document.activeElement,name());
+    button('＋ 标签',row()).click();
+    const search = () => row().querySelector('.quick-tag-picker input[type=search]');
+    await wait(search);
+    assert.notEqual(document.activeElement,search());
     button('移除标签 自定',row()).click();
     button('取消',row()).click();
     await tick();
@@ -753,6 +759,7 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
     const beforeTap = await store.read();
     tap(first);
     await wait(field);
+    assert.notEqual(document.activeElement,field());
     assert.equal(row(first.id).getAttribute('aria-expanded'),'true');
     tap(first);
     await wait(()=>!form());
@@ -763,6 +770,7 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
     set(field(),' ');
     tap(first);
     await wait(()=>form()?.querySelector('[role=alert]'));
+    assert.equal(document.activeElement,field());
     set(field(),'晨读');
     fail=true;
     tap(second);
@@ -793,12 +801,18 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
     add.click();
     await wait(()=>document.getElementById('create-schedule-title'));
     const createTitle=document.getElementById('create-schedule-title');
+    assert.notEqual(document.activeElement,createTitle);
+    submit(createTitle.form);
+    await wait(()=>createTitle.form.querySelector('[role=alert]'));
+    assert.equal(document.activeElement,createTitle);
     set(createTitle,'未提交的新提醒');
     const beforeHide=(await store.read()).revision;
+    add.focus();
     add.click();
     await wait(()=>createTitle.form.style.display==='none');
     add.click();
     await wait(()=>createTitle.form.style.display!=='none');
+    assert.notEqual(document.activeElement,createTitle);
     assert.equal(createTitle.value,'未提交的新提醒');
     assert.equal((await store.read()).revision,beforeHide);
     button('取消',createTitle.form).click();
@@ -808,11 +822,13 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
     const original=await store.read();
     tap(a);
     await wait(()=>form(a));
+    assert.notEqual(document.activeElement,form(a).querySelector('input'));
     tap(a);
     await wait(()=>!form(a));
     assert.equal((await store.read()).revision,original.revision);
     button('编辑',a).click();
     await wait(()=>form(a));
+    assert.notEqual(document.activeElement,form(a).querySelector('input'));
     set(form(a).querySelector('input'),'修改后提醒');
     fail=true;
     tap(b);
@@ -839,11 +855,12 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   });
   await t.test('各类事项、日期提醒、项目和已删除详情均可再点收起', async()=>{
     const waiting=createSimpleItem('waiting','未设置日期');
-    const project=createProject('项目收起测试');
+    const project=createProject('项目收起测试',{startDate:'2030-03-12'});
+    const dueProject=createProject('当天截止项目',{startDate:'2000-01-01',dueDate:'2000-01-01'});
     const items=[waiting,createSimpleItem('creation','练琴'),createSimpleItem('shopping','牛奶'),
       createTodo('待办标题',false),createNote('随笔标题')];
     const state=await store.read();
-    snapshot.value=await store.save({...state.data,items:[project,...items,...state.data.items]},state.revision);
+    snapshot.value=await store.save({...state.data,items:[project,dueProject,...items,...state.data.items]},state.revision);
     await tick();
     async function locate(item){
       set(document.querySelector('.global-search input'),item.title);
@@ -889,10 +906,17 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
     title.click();
     await wait(()=>!date());
     assert.equal((await store.read()).data.items.find(i=>i.id===waiting.id).reminder.date,'2050-10-10');
+    assert.equal(row(waiting.id).querySelector('.item-date').textContent.trim(),'提醒 2050-10-10');
+    await locate(dueProject);
+    const dueDate=row(dueProject.id).querySelector('.item-date');
+    assert.equal(dueDate.textContent.trim(),'已过期 · 截止 2000-01-01');
+    assert.ok(dueDate.classList.contains('overdue'));
     await locate(project);
+    assert.equal(row(project.id).querySelector('.item-date'),null);
     row(project.id).querySelector('.project-list-trigger').click();
     const detail=()=>document.querySelector('dialog[aria-label="项目详情"]');
     await wait(detail);
+    assert.equal(button('编辑开始日期',detail()).textContent.trim(),'2030-03-12');
     button('编辑项目名称',detail()).click();
     await wait(()=>detail().querySelector('input[aria-label="项目名称"]'));
     set(detail().querySelector('input[aria-label="项目名称"]'),'项目新名称');

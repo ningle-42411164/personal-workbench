@@ -9,7 +9,6 @@ const props = defineProps({ items:Array, today:Date, canEdit:Boolean, highlighte
 const emit = defineEmits(['close']);
 const editing = ref(null), creating = ref(null), error = ref('');
 const editors = ref([]);
-const fromTitle = ref(false);
 const states = ['due','completed','next','paused'];
 // 编辑时若云端撤销定时或移入回收，保留原卡和草稿，交由保存时的快照检查拒绝覆盖。
 const visibleItems = computed(() => editing.value && !props.items.some(item => item.id === editing.value.id)
@@ -24,22 +23,16 @@ const rows = computed(() => visibleItems.value.map(item => {
   else if (state === 'completed') label += ' · 今天已完成';
   return { item, state, label };
 }).sort((a,b) => states.indexOf(a.state) - states.indexOf(b.state)));
-async function toggleCreate() {
-  const resume = creating.value === false;
+function toggleCreate() {
   creating.value = !creating.value;
-  if (resume) {
-    await nextTick();
-    document.getElementById('create-schedule-title')?.focus({ preventScroll:true });
-  }
 }
-async function toggleEditor(item, viaTitle = false) {
+async function toggleEditor(item) {
   if (creating.value || !props.canEdit) return;
   const closing = editing.value?.id === item.id;
   // v-for 内同时只挂载一个编辑器。切换前等待原卡保存，失败时保留原输入。
   if (editing.value && !await editors.value[0]?.save()) return;
   if (closing) return;
   await nextTick();
-  fromTitle.value = viaTitle;
   editing.value = props.items.find(current => current.id === item.id) ?? null;
 }
 function requestClose() {
@@ -65,14 +58,14 @@ async function act(action) {
         class="schedule-card" :class="[state,{located:highlighted===item.id}]">
         <div class="heading">
           <button type="button" class="schedule-title" :aria-expanded="editing?.id===item.id"
-            :disabled="!canEdit || creating" @click="toggleEditor(item,true)">
+            :disabled="!canEdit || creating" @click="toggleEditor(item)">
             <span v-if="state==='completed'">✓ </span>{{ item.title }}
           </button>
           <button v-if="state==='due'" type="button" :disabled="!canEdit || editing?.id===item.id" @click="act(()=>complete(item))">本次完成</button>
           <button v-else-if="state==='completed'" type="button" class="light" :disabled="!canEdit || editing?.id===item.id" @click="act(()=>undo(item))">撤销</button>
           <span v-else-if="state==='paused'" class="paused-label">已暂停</span>
         </div>
-        <RoutineEditor v-if="editing?.id===item.id" ref="editors" :item="editing" :can-edit="canEdit" :from-title="fromTitle"
+        <RoutineEditor v-if="editing?.id===item.id" ref="editors" :item="editing" :can-edit="canEdit"
           :save-item="saveItem" :delete-item="deleteItem" @close="editing=null"/>
         <template v-else>
           <div class="state-label">{{ label }}</div>

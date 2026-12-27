@@ -880,7 +880,7 @@ async function confirmImport() {
         <button type="button" class="routine-scheduled" :class="{due:dueCount}" aria-haspopup="dialog" @click="managerOpen=true">定时{{ dueCount ? ' '+dueCount : '' }}</button>
         <button type="button" class="mini-add" :disabled="!canEditLocal" id="add-trigger-routine" aria-label="添加日常持续" aria-haspopup="dialog" @click="openCategoryForm('routine')">+</button>
       </div>
-      <RoutineEditor v-if="editingRoutine" ref="routineEditor" from-title :key="editingRoutine.id" :item="editingRoutine"
+      <RoutineEditor v-if="editingRoutine" ref="routineEditor" :key="editingRoutine.id" :item="editingRoutine"
         :can-edit="canEditLocal" :save-item="saveRoutine" :delete-item="deleteItem" @close="editingRoutine=null" />
     </section>
     <form class="panel quick-entry" @submit.prevent="addTask">
@@ -910,7 +910,7 @@ async function confirmImport() {
       <p v-if="quickError && !quickOpen && quickError !== message" role="alert" class="error">{{ quickError }}</p>
     </form>
     <GlobalSearch :items="personalItems" :message="searchMessage" @locate="locateSearch" />
-    <ProjectCard v-if="quickOpen && !projectSource" title="快速记录" focus-input :request-close="requestQuickClose">
+    <ProjectCard v-if="quickOpen && !projectSource" title="快速记录" :request-close="requestQuickClose">
       <template #hint>
         <QuickHelp below>{{ quickType === 'default' ? '默认存入随笔；勾选“录入待办”后存入待办。' : '勾选“优先处理”会为所选分类的事项添加优先处理标记。' }}</QuickHelp>
       </template>

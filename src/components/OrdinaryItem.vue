@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, ref, onBeforeUnmount } from 'vue';
+import { ref, onBeforeUnmount } from 'vue';
 import ReminderEditor from './ReminderEditor.vue';
 import {activeReminder,canEditReminder} from '../data/reminders.js';
 import PinButton from './PinButton.vue';
@@ -23,13 +23,10 @@ const props = defineProps({
 const emit = defineEmits(['expand', 'complete', 'delete', 'editing', 'return-note', 'pin']);
 const editing = ref(false);
 const draft = ref('');
-const draftTags = ref([]), pickerOpen = ref(false), picker = ref(null);
-async function togglePicker() {
+const draftTags = ref([]), pickerOpen = ref(false);
+function togglePicker() {
   pickerOpen.value = !pickerOpen.value;
-  await nextTick();
-  picker.value?.$el.querySelector('input')?.focus();
 }
-const inputControl = ref(null);
 const error = ref('');
 const saving = ref(false);
 let editingBase;
@@ -50,8 +47,6 @@ async function beginEdit() {
   emit('editing', props.item.id, editingBase);
   error.value = '';
   editing.value = true;
-  await nextTick();
-  inputControl.value?.focus();
 }
 async function saveName() {
   if (saving.value) return;
@@ -98,14 +93,14 @@ onBeforeUnmount(() => emit('editing', props.item.id, null));
     <PinnedMark v-else-if="!item.done" :item="item" />
     <div v-if="expanded" class="todo-detail">
       <form v-if="editing" class="ordinary-name-editor" @submit.prevent="saveName">
-        <input ref="inputControl" v-model="draft" aria-label="事项名称" maxlength="150" :disabled="!canEdit">
+        <input v-model="draft" aria-label="事项名称" maxlength="150" :disabled="!canEdit">
         <div class="light-tags">
           <button v-for="tag in draftTags" :key="tag" type="button" class="secondary" :disabled="saving || !canEdit"
             :aria-label="'移除标签 '+tag" @click="draftTags=draftTags.filter(value => value !== tag)">#{{ tag }} ×</button>
           <button type="button" class="text-button" :aria-expanded="pickerOpen" :disabled="saving || !canEdit"
             @click="togglePicker">{{ pickerOpen ? '收起' : '＋ 标签' }}</button>
         </div>
-        <QuickTagPicker v-if="pickerOpen" ref="picker" :available="availableTags" :selected="draftTags"
+        <QuickTagPicker v-if="pickerOpen" :available="availableTags" :selected="draftTags"
           :disabled="saving || !canEdit" @select="draftTags.push($event)" />
         <p v-if="error" class="error" role="alert">{{ error }}</p>
         <div class="form-buttons"><button type="button" class="secondary edit-button" :disabled="saving" @click="saveName">编辑</button><button type="button" class="secondary" :disabled="saving" @click="cancelName">取消</button><button :disabled="!canEdit || saving">保存</button></div>

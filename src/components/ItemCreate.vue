@@ -49,7 +49,7 @@ async function save() {
 </script>
 
 <template>
-  <ProjectCard :title="'新增' + label" focus-input :request-close="requestClose">
+  <ProjectCard :title="'新增' + label" :request-close="requestClose">
     <ImportantDateForm v-if="type === 'importantDate'" prefix="important"
       v-model:title="title" v-model:target-date="targetDate" :can-edit="canEdit && !saving"
       :error="error" @save="save" @cancel="requestClose" />

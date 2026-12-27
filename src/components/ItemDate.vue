@@ -13,7 +13,7 @@ const overdue = computed(() => label.value !== '开始' && daysUntil(date.value,
 </script>
 
 <template>
-  <time v-if="date" class="item-date" :class="{ overdue }" :datetime="date">
+  <time v-if="date && label !== '开始'" class="item-date" :class="{ overdue }" :datetime="date">
     {{ overdue ? '已过期 · ' : '' }}{{ label }} {{ date }}
   </time>
 </template>
