@@ -909,6 +909,7 @@ async function confirmImport() {
       </div>
       <p v-if="quickError && !quickOpen && quickError !== message" role="alert" class="error">{{ quickError }}</p>
     </form>
+    <GlobalSearch :items="personalItems" :message="searchMessage" @locate="locateSearch" />
     <ProjectCard v-if="quickOpen && !projectSource" title="快速记录" focus-input :request-close="requestQuickClose">
       <template #hint>
         <QuickHelp below>{{ quickType === 'default' ? '默认存入随笔；勾选“录入待办”后存入待办。' : '勾选“优先处理”会为所选分类的事项添加优先处理标记。' }}</QuickHelp>
@@ -1078,7 +1079,6 @@ async function confirmImport() {
       <div class="footer-row"><span class="footer-label">标签自动匹配</span><div class="footer-actions"><button type="button" aria-haspopup="dialog" @click="tagRulesOpen = true">设置</button></div></div>
       <div class="footer-row"><span class="footer-label">成就馆</span><div class="footer-actions"><button type="button" aria-haspopup="dialog" @click="openAchievement()">查看</button></div></div>
       <p v-if="tagRulesError" class="error" role="alert">{{ tagRulesError }}</p>
-      <GlobalSearch :items="personalItems" :message="searchMessage" @locate="locateSearch" />
       <nav class="workbench-links" aria-label="项目与反馈">
         <a href="https://github.com/ningle-42411164/personal-workbench" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
         <a href="https://github.com/ningle-42411164/personal-workbench/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>

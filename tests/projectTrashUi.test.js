@@ -165,11 +165,13 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   button('添加项目').click();
   await wait(()=>dialog()?.open);
   assert.ok(!dialog().classList.contains('create-sheet'));
-  assert.ok(dialog().querySelector('input').required);
+  assert.equal(dialog().querySelector('input').required,false);
   set(dialog().querySelector('input'),'   ');
   submit(dialog().querySelector('form'));
-  await wait(()=>dialog().querySelector('[role=alert]'));
-  set(dialog().querySelector('input'),'');
+  await wait(()=>!dialog());
+  assert.ok((await store.read()).data.items.some(item=>item.type==='project' && item.title==='未命名项目'));
+  button('添加项目').click();
+  await wait(()=>dialog()?.open);
   const categoryFields = [...dialog().querySelectorAll('label')].map(el=>el.firstChild.textContent).filter(n=>!n.startsWith('#'));
   assert.deepEqual(categoryFields,fields.filter(n=>!n.startsWith('#')));
   assert.equal(dialog().querySelector('input').value,'');
@@ -440,7 +442,9 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   assert.equal(result.find(item=>item.id===second.id).done,true);
   assert.equal(result.find(item=>item.id===second.id).title,'移动后编辑');
   const footer = document.querySelector('footer.workbench-footer');
-  assert.ok(footer.querySelector('.global-search'));
+  assert.equal(document.querySelectorAll('.global-search').length,1);
+  assert.ok(inline.nextElementSibling.matches('.global-search'));
+  assert.equal(footer.querySelector('.global-search'),null);
   for (const label of ['导出备份','导入备份','启动动画','夜间模式','标签自动匹配','成就馆']) assert.ok(footer.textContent.includes(label));
   assert.ok(!footer.textContent.includes('云端连接'));
   const links = [...document.querySelectorAll('.workbench-links a')];
@@ -472,7 +476,8 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
     submit(form);
     await wait(()=>form.querySelector('[role=alert]'));
     if (type === 'importantDate') {
-      assert.ok(form.querySelector('[type=date]').required);
+      assert.equal(form.querySelector('[required]'),null);
+      assert.match(form.querySelector('[role=alert]').textContent,/请填写重要日内容/);
       set(input,'日期必填');
       submit(form);
       await wait(()=>form.querySelector('[role=alert]')?.textContent.includes('目标日期'));
