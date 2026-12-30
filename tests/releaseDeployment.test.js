@@ -9,7 +9,7 @@ for(const target of ['cloud','offline','both'])test(target+' 实际部署函数�
  for(const p of plan.selected){ctx.state.products[p]={};const site=path.join(ctx.productDir(p),'site');fs.mkdirSync(site,{recursive:true});fs.writeFileSync(path.join(site,'release-info.json'),JSON.stringify({product:p,version:products[p].version,commit:plan.commit}));}
  globalThis.fetch=async(url,o={})=>{const u=new URL(url),route=u.pathname,method=o.method??'GET';if(method!=='GET')writes.push(route);const json=x=>new Response(JSON.stringify(x));
   if(u.hostname==='oidc.test')return json({value:'fixture-oidc-value'});
-  if(u.hostname==='ningle-42411164.github.io'){const p=route.startsWith('/personal-workbench-offline/')?'offline':'cloud';assert.ok(deployed.has(p));if(route.endsWith('release-info.json'))return json({product:p,version:products[p].version,commit:plan.commit});return new Response(route.endsWith('.js')?'script':'<script src="./app.js"></script>');}
+  if(u.hostname==='ningle-gugugu.github.io'){const p=route.startsWith('/personal-workbench-offline/')?'offline':'cloud';assert.ok(deployed.has(p));if(route.endsWith('release-info.json'))return json({product:p,version:products[p].version,commit:plan.commit});return new Response(route.endsWith('.js')?'script':'<script src="./app.js"></script>');}
   if(route==='/repos/'+REPO+'/pages/deployments'&&method==='POST'){deployed.add('cloud');return json({id:'cloud-id'});}
   if(route==='/repos/'+REPO+'/pages/deployments/'+plan.commit)return deployed.has('cloud')?json({status:'succeed'}):new Response('{}',{status:404});
   if(route==='/repos/'+REPO+'/pages/deployments/cloud-id')return json({status:'succeed'});

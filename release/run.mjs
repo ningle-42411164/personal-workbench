@@ -1,7 +1,7 @@
 // 本机只做只读计划/触发/等待。重活在 Actions；断开本机不会中断发布。
 import{args,planFor,notes,REPO,zipName}from'./core.mjs';import{github}from'./github.mjs';import{waitFor}from'./http.mjs';
 const a=args(),plan=planFor(a.target,a.sha);for(const p of plan.selected)notes(plan,p);
-const preview={target:plan.target,commit:plan.commit,products:plan.selected.map(p=>({product:p,version:plan.products[p].version,site:'https://ningle-42411164.github.io'+plan.products[p].base,tag:plan.products[p].tag,release:plan.products[p].releaseTitle,assets:['source','web'].map(k=>zipName(plan,p,k))})),unselected:['cloud','offline'].filter(p=>!plan.selected.includes(p))};console.log(JSON.stringify(preview,null,2));
+const preview={target:plan.target,commit:plan.commit,products:plan.selected.map(p=>({product:p,version:plan.products[p].version,site:'https://ningle-gugugu.github.io'+plan.products[p].base,tag:plan.products[p].tag,release:plan.products[p].releaseTitle,assets:['source','web'].map(k=>zipName(plan,p,k))})),unselected:['cloud','offline'].filter(p=>!plan.selected.includes(p))};console.log(JSON.stringify(preview,null,2));
 if(!a['dry-run']){
  await github('/repos/'+REPO+'/commits/'+plan.commit);
  const route='/repos/'+REPO+'/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=50';const before=await github(route);const title='Release '+plan.key;let run=before.workflow_runs.find(x=>x.display_title===title&&x.status!=='completed');

@@ -10,7 +10,7 @@
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "vars": {
     "PUBLIC_BASE_URL": "https://personal-workbench-api-test.personal-workbench-ningle-test.workers.dev",
-    "FRONTEND_ORIGIN": "https://ningle-42411164.github.io",
+    "FRONTEND_ORIGIN": "https://ningle-gugugu.github.io",
     "OWNER_GITHUB_ID": "275953771"
   },
   "d1_databases": [{

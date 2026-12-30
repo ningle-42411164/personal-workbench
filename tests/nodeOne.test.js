@@ -12,7 +12,7 @@ import { D1Store } from '../services/workbench-api/src/store.js';
 import { handleApi } from '../services/workbench-api/src/http.js';
 import { sqliteD1 } from '../services/workbench-api/test/sqlite-d1.js';
 
-const production = { origin: 'https://ningle-42411164.github.io', pathname: '/personal-workbench/' };
+const production = { origin: 'https://ningle-gugugu.github.io', pathname: '/personal-workbench/' };
 const huawei = { userAgent: 'Mozilla/5.0 (Linux; Android 12; HUAWEI) AppleWebKit/537.36 Chrome/130.0 Mobile Safari/537.36 EdgA/130', maxTouchPoints: 5 };
 const at = '2026-10-26T10:00:00.000Z';
 const data = items => ({ schemaVersion: 2, items });

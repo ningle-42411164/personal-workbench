@@ -7,7 +7,7 @@ export const PHONE_ENROLLMENT_VERSION = 1;
 // 不采集高熵设备信息，也不把用户代理或设备指纹上传。
 export function isOwnerPhoneTarget(location = globalThis.location, navigator = globalThis.navigator) {
   const onWorkbench = location?.origin === 'https://workbench.ningle.app' && location.pathname === '/';
-  const onGithubPages = location?.origin === 'https://ningle-42411164.github.io' && location.pathname?.startsWith(products.cloud.base);
+  const onGithubPages = location?.origin === 'https://ningle-gugugu.github.io' && location.pathname?.startsWith(products.cloud.base);
   if (!onWorkbench && !onGithubPages) return false;
   const ua = navigator?.userAgent ?? '';
   if (/Windows NT|Macintosh|CrOS|X11/i.test(ua) || !(navigator?.maxTouchPoints > 0)) return false;

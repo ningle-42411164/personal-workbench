@@ -1080,8 +1080,8 @@ async function confirmImport() {
       <div class="footer-row"><span class="footer-label">成就馆</span><div class="footer-actions"><button type="button" aria-haspopup="dialog" @click="openAchievement()">查看</button></div></div>
       <p v-if="tagRulesError" class="error" role="alert">{{ tagRulesError }}</p>
       <nav class="workbench-links" aria-label="项目与反馈">
-        <a href="https://github.com/ningle-42411164/personal-workbench" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
-        <a href="https://github.com/ningle-42411164/personal-workbench/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
+        <a href="https://github.com/ningle-gugugu/personal-workbench" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
+        <a href="https://github.com/ningle-gugugu/personal-workbench/issues" target="_blank" rel="noopener noreferrer">问题反馈</a>
       </nav>
     </footer>
     <AchievementHall v-if="achievementHallOpen" :archive="achievementArchive" :selected="selectedAchievement" @close="achievementHallOpen = false" @replay="celebrationEffects?.replay($event)" />

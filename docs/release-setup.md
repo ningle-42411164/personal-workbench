@@ -6,9 +6,9 @@
 
 ## 少步骤的仓库限定令牌
 
-1. 在 GitHub 官方页面 https://github.com/settings/personal-access-tokens/new 创建 Fine-grained personal access token。Resource owner 选择 ningle-42411164；Repository access 选择 Only select repositories，仅选 personal-workbench-offline。
+1. 在 GitHub 官方页面 https://github.com/settings/personal-access-tokens/new 创建 Fine-grained personal access token。Resource owner 选择 ningle-gugugu；Repository access 选择 Only select repositories，仅选 personal-workbench-offline。
 2. Repository permissions 只增加 Contents: Read and write、Pages: Read-only；Metadata 的读取由 GitHub 自动添加。有效期由所有者选择，到期只需替换同名 Secret。
-3. 在主仓库官方设置页 https://github.com/ningle-42411164/personal-workbench/settings/secrets/actions 点击 New repository secret，名称 OFFLINE_PUBLISH_TOKEN。值只粘贴在 GitHub 官方 Secret 表单，不发送到聊天、不写入文件。
+3. 在主仓库官方设置页 https://github.com/ningle-gugugu/personal-workbench/settings/secrets/actions 点击 New repository secret，名称 OFFLINE_PUBLISH_TOKEN。值只粘贴在 GitHub 官方 Secret 表单，不发送到聊天、不写入文件。
 4. 返回实施窗口告知“已配置”即可。流程会用它访问独立仓库，真实写入成功才算跨仓库权限验证通过。
 
 参考：https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens 和 https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions 。也可按 https://github.com/actions/create-github-app-token 使用仅安装到脱机仓库、同等权限的 GitHub App 短期令牌；本批不自动创建 App 或外部服务。

@@ -11,7 +11,7 @@ const base = 'https://workbench.test';
 const botBase = 'https://api.ningle.app';
 const botToken = 'test-only-workbench-bot-secret';
 const webOrigin = 'https://workbench.ningle.app';
-const pagesOrigin = 'https://ningle-42411164.github.io';
+const pagesOrigin = 'https://ningle-gugugu.github.io';
 const previewOrigin = 'https://preview.example.test';
 const cookies = response => response.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
 
@@ -68,9 +68,9 @@ test('本地 workerd：OAuth授权码+PKCE、未认证拦截及真实D1读写完
   assert.equal((await botCall('/oauth/token', { method: 'POST', headers: botAuth })).status, 403);
   assert.equal((await call('/mcp', { method: 'POST', headers: botAuth, body: '{}' })).status, 401);
   assert.equal((await call('/api/items', { headers: { Origin: 'https://evil.test' } })).status, 403);
-  const preflight = await call('/api/items', { method: 'OPTIONS', headers: { Origin: 'https://ningle-42411164.github.io' } });
+  const preflight = await call('/api/items', { method: 'OPTIONS', headers: { Origin: 'https://ningle-gugugu.github.io' } });
   assert.equal(preflight.status, 204);
-  assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://ningle-42411164.github.io');
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://ningle-gugugu.github.io');
   const metadata = await (await call('/.well-known/oauth-protected-resource')).json();
   assert.equal(metadata.resource, base);
 
@@ -114,7 +114,7 @@ test('本地 workerd：OAuth授权码+PKCE、未认证拦截及真实D1读写完
   assert.equal(browserMissingBinding.status, 400);
   const help = await browserMissingBinding.text();
   assert.match(help, /请在 Edge 普通浏览器完成连接/);
-  assert.match(help, /https:\/\/ningle-42411164.github.io\/personal-workbench\//);
+  assert.match(help, /https:\/\/ningle-gugugu.github.io\/personal-workbench\//);
   assert.doesNotMatch(help, new RegExp(handle));
   assert.doesNotMatch(help, /client-owned-state|fake-secret|code_challenge=/);
   // 修复浏览器表单策略不等于放宽来源白名单：opaque origin 依然必须被拒绝。
@@ -194,7 +194,7 @@ test('本地 workerd：OAuth授权码+PKCE、未认证拦截及真实D1读写完
   // 新同步接口在真实 workerd/D1 中验证；不只测试纯 JS 路由。
   const offlineTodo = createTodo('虚构自动同步运行测试', true, '2026-10-25T08:00:00.000Z');
   const syncPath = `/api/sync/items/${offlineTodo.id}`;
-  const syncPreflight = await call(syncPath, { method: 'OPTIONS', headers: { Origin: 'https://ningle-42411164.github.io', 'Access-Control-Request-Method': 'PUT' } });
+  const syncPreflight = await call(syncPath, { method: 'OPTIONS', headers: { Origin: 'https://ningle-gugugu.github.io', 'Access-Control-Request-Method': 'PUT' } });
   assert.equal(syncPreflight.status, 204); assert.match(syncPreflight.headers.get('Access-Control-Allow-Methods'), /PUT/);
   const snapshotBody = JSON.stringify({ requestId: 'runtime-offline-snapshot', expectedVersion: 0, item: offlineTodo });
   const snapshotResponse = await call(syncPath, { method: 'PUT', headers: auth, body: snapshotBody });
@@ -229,7 +229,7 @@ test('本地 workerd：OAuth授权码+PKCE、未认证拦截及真实D1读写完
       assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), origin);
       assert.match(preflight.headers.get('Access-Control-Allow-Headers'), /Authorization/);
     }
-    for (const origin of ['https://evil.test', 'null', 'https://chatgpt.com']) {
+    for (const origin of ['https://evil.test', 'null', 'https://chatgpt.com', 'https://ningle-42411164.github.io']) {
       const rejected = await botCall('/api/items', { headers: { Origin: origin } });
       assert.equal(rejected.status, 403);
       assert.equal(rejected.headers.get('Access-Control-Allow-Origin'), null);

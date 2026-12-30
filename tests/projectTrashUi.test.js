@@ -448,7 +448,7 @@ test('脱机页面的项目卡片、回收、撤销和重要日编辑保护', as
   for (const label of ['导出备份','导入备份','启动动画','夜间模式','标签自动匹配','成就馆']) assert.ok(footer.textContent.includes(label));
   assert.ok(!footer.textContent.includes('云端连接'));
   const links = [...document.querySelectorAll('.workbench-links a')];
-  assert.deepEqual(links.map(link=>link.href),['','/issues'].map(path=>'https://github.com/ningle-42411164/personal-workbench'+path));
+  assert.deepEqual(links.map(link=>link.href),['','/issues'].map(path=>'https://github.com/ningle-gugugu/personal-workbench'+path));
   for (const link of links) {
     assert.equal(link.target,'_blank');
     assert.equal(link.rel,'noopener noreferrer');

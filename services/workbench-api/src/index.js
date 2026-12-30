@@ -9,7 +9,7 @@ import { diagnoseTokenResponse, browserBindingHelp } from './authorizationDiagno
 
 const WEB_API_ORIGIN = 'https://api.ningle.app';
 const WEB_FRONTEND_ORIGIN = 'https://workbench.ningle.app';
-const PAGES_ORIGIN = 'https://ningle-42411164.github.io';
+const PAGES_ORIGIN = 'https://ningle-gugugu.github.io';
 const WEB_OAUTH_PATHS = new Set([
   '/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource',
   '/authorize', '/authorize/decision', '/auth/github/callback', '/oauth/register', '/oauth/token',
